@@ -2,7 +2,21 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { Ban, CalendarClock, CheckCheck, ExternalLink, Loader2, MapPin, PhoneCall, UserPlus } from "lucide-react";
+import {
+  Ban,
+  Building2,
+  CalendarClock,
+  CheckCheck,
+  ExternalLink,
+  FileText,
+  Loader2,
+  MapPin,
+  Phone,
+  PhoneCall,
+  User,
+  UserPlus,
+  Wallet,
+} from "lucide-react";
 import dynamic from "next/dynamic";
 import { formatDistanceToNow } from "date-fns";
 
@@ -23,7 +37,7 @@ import { formatDateLong, formatDateTime, isValidDate, titleCase, toISODate } fro
 
 import type { CustomerProspect, ProspectStatus } from "../types";
 import { normalizeProspectStatus } from "../utils/prospect-status";
-import { formatPH, toUtcDate } from "../utils/datetime";
+import { formatSchedule, phtStamp, scheduleInstant } from "../utils/datetime";
 import { ProspectStatusBadge } from "./ProspectStatusBadge";
 import { ProbabilityBadge } from "./ProbabilityBadge";
 import { DateTimePicker } from "./DateTimePicker";
@@ -44,7 +58,7 @@ const FOLLOW_UP_HEADING: Record<ProspectStatus, string> = {
   dropped: "Follow-up cancelled",
 };
 
-type WorkflowAction = "contact" | "followUp" | "drop" | "convert" | "toCustomer";
+type WorkflowAction = "contact" | "followUp" | "logOutcome" | "drop" | "convert" | "toCustomer";
 
 type ProspectDetailsModalProps = {
   prospect: CustomerProspect | null;
@@ -52,6 +66,7 @@ type ProspectDetailsModalProps = {
   onOpenChange: (open: boolean) => void;
   salesmanName: string;
   storeTypeName: string;
+  paymentTermName: string;
   /** Called after a successful mutation so the parent can refetch. */
   onChanged: () => void;
 };
@@ -97,11 +112,24 @@ function Field({ label, value }: { label: string; value: React.ReactNode }) {
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({
+  title,
+  icon: Icon,
+  children,
+}: {
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+  children: React.ReactNode;
+}) {
   return (
-    <section className="space-y-3">
-      <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-      {children}
+    <section className="overflow-hidden rounded-xl border border-border/50 bg-card">
+      <div className="flex items-center gap-2 border-b border-border/50 bg-muted/30 px-4 py-2">
+        <Icon className="size-3.5 text-muted-foreground" />
+        <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+          {title}
+        </h3>
+      </div>
+      <div className="p-4">{children}</div>
     </section>
   );
 }
@@ -112,6 +140,7 @@ export function ProspectDetailsModal({
   onOpenChange,
   salesmanName,
   storeTypeName,
+  paymentTermName,
   onChanged,
 }: ProspectDetailsModalProps) {
   const { isSubmitting, updateStatus, convertToCustomer } = useProspectWorkflow();
@@ -157,23 +186,33 @@ export function ProspectDetailsModal({
   const coordLabel = lat !== null && lng !== null ? `${lat.toFixed(6)}, ${lng.toFixed(6)}` : "—";
   const mapsUrl = lat !== null && lng !== null ? `https://www.google.com/maps?q=${lat},${lng}` : null;
 
-  const scheduleDate = toUtcDate(prospect.schedule);
+  // The stored value is a PH wall clock; the instant is only used for the
+  // relative/overdue maths below.
+  const scheduleDate = scheduleInstant(prospect.schedule);
   const scheduleRelative = scheduleDate
     ? formatDistanceToNow(scheduleDate, { addSuffix: true })
     : null;
   const scheduleOverdue = scheduleDate && nowMs !== null ? scheduleDate.getTime() < nowMs : false;
-  // The follow-up is only "live" while the prospect has one scheduled.
-  const scheduleActionable = status === "follow-up";
+  // The follow-up is only "live" while the prospect has one scheduled. Rows that
+  // predate the follow-up status keep it on "contacted", so both count.
+  const scheduleActionable = status === "contacted" || status === "follow-up";
+  // A prospect already sitting in follow-up with a date must close that cycle
+  // before another schedule is created, so an outcome is never overwritten.
+  const hasLiveFollowUp = scheduleActionable && Boolean(prospect.schedule);
 
   const canContact = status === "pending";
-  const canFollowUp = status === "contacted" || status === "follow-up";
+  const canFollowUp = scheduleActionable && !hasLiveFollowUp;
+  const canLogOutcome = hasLiveFollowUp;
   const canDrop = status === "pending" || status === "contacted" || status === "follow-up";
   const canConvert = status === "contacted" || status === "follow-up";
   const canToCustomer = status === "converted" && prospect.customer_id == null;
+  const hasFooterActions =
+    canContact || canFollowUp || canLogOutcome || canDrop || canConvert || canToCustomer;
 
   const confirmLabel: Record<WorkflowAction, string> = {
     contact: "Save & Mark Contacted",
     followUp: "Save & Schedule Follow-up",
+    logOutcome: "Log Outcome",
     drop: "Mark Dropped",
     convert: "Mark Converted",
     toCustomer: "Convert to Customer",
@@ -181,7 +220,8 @@ export function ProspectDetailsModal({
 
   // Form actions take over the dialog body as a focused step, rather than
   // stacking a panel on top of the record.
-  const isFormStep = action === "contact" || action === "followUp";
+  const isFormStep =
+    action === "contact" || action === "followUp" || action === "logOutcome";
 
   const afterSuccess = () => {
     setAction(null);
@@ -193,6 +233,39 @@ export function ProspectDetailsModal({
   };
 
   const handleSubmitAction = async () => {
+    if (action === "logOutcome") {
+      const num = Number(probabilityInput);
+      if (!Number.isFinite(num) || num < 0 || num > 100) {
+        toast.error("Invalid probability", { description: "Enter a value between 0 and 100." });
+        return;
+      }
+      const outcome = remarks.trim();
+      if (!outcome) {
+        toast.error("Outcome required", {
+          description: "Describe what happened in this follow-up before closing it.",
+        });
+        return;
+      }
+      // `customer_prospect` keeps one remarks column, so each closed attempt is
+      // appended with its own PH timestamp instead of overwriting the previous
+      // one. The schedule is cleared so the next cycle starts from Contacted.
+      const previous = (prospect.remarks ?? "").trim();
+      const entry = [
+        phtStamp(),
+        prospect.schedule
+          ? `Follow-up (scheduled ${formatSchedule(prospect.schedule)})`
+          : "Follow-up",
+        `logged: ${outcome} · ${num}% probability`,
+      ].join(" — ");
+      const merged = previous ? `${previous}\n\n${entry}` : entry;
+      const ok = await updateStatus(prospect.id, "contacted", {
+        percentage: num,
+        remarks: merged,
+        schedule: null,
+      });
+      if (ok) afterSuccess();
+      return;
+    }
     if (action === "contact" || action === "followUp") {
       const num = Number(probabilityInput);
       if (!Number.isFinite(num) || num < 0 || num > 100) {
@@ -225,10 +298,10 @@ export function ProspectDetailsModal({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={`flex max-h-[90vh] w-[95vw] flex-col gap-0 overflow-hidden p-0 ${
-          isFormStep ? "sm:max-w-[820px]" : "sm:max-w-[760px]"
+          isFormStep ? "sm:max-w-[820px]" : "sm:max-w-[1000px]"
         }`}
       >
-        <DialogHeader className="border-b px-6 py-5 text-left">
+        <DialogHeader className="shrink-0 border-b px-6 py-5 text-left">
           <div className="flex items-start gap-4 pr-6">
             <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-muted text-sm font-bold text-muted-foreground select-none">
               {getInitials(name)}
@@ -239,7 +312,9 @@ export function ProspectDetailsModal({
                 {isFormStep
                   ? action === "contact"
                     ? "Mark as contacted"
-                    : "Schedule follow-up"
+                    : action === "followUp"
+                      ? "Schedule follow-up"
+                      : "Log follow-up outcome"
                   : name}
               </DialogTitle>
               <DialogDescription className="flex flex-wrap items-center gap-2">
@@ -288,18 +363,34 @@ export function ProspectDetailsModal({
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="prospect-remarks" className="text-xs font-medium text-muted-foreground">
-                    Remarks
+                    {action === "logOutcome" ? (
+                      <>
+                        Outcome <span className="text-destructive">*</span>
+                      </>
+                    ) : (
+                      "Remarks"
+                    )}
                   </Label>
                   <Textarea
                     id="prospect-remarks"
                     rows={3}
                     placeholder={
-                      action === "contact" ? "Notes from the contact…" : "Notes for the follow-up…"
+                      action === "contact"
+                        ? "Notes from the contact…"
+                        : action === "followUp"
+                          ? "Notes for the follow-up…"
+                          : "What happened? (e.g. owner rescheduled, asked for price list)"
                     }
                     value={remarks}
                     onChange={(event) => setRemarks(event.target.value)}
                     className="min-h-[80px] resize-none"
                   />
+                  {action === "logOutcome" && (
+                    <p className="text-xs text-muted-foreground">
+                      Closes the scheduled follow-up and returns the prospect to Contacted, where a
+                      new follow-up can be scheduled.
+                    </p>
+                  )}
                 </div>
               </div>
               {action === "followUp" && (
@@ -310,23 +401,57 @@ export function ProspectDetailsModal({
               )}
             </div>
           ) : (
-            <div className="space-y-6">
-            {imageUrl ? (
-              <a
-                href={imageUrl}
-                target="_blank"
-                rel="noreferrer"
-                title="Open full size"
-                className="block overflow-hidden rounded-xl border bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={imageUrl} alt={name} className="max-h-80 w-full object-contain" />
-              </a>
-            ) : (
-              <div className="flex h-40 items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground">
-                No store image available
+            <div className="space-y-5">
+            {/* Photo and pinned location share one row — stacking them pushed the
+                field sections off screen. */}
+            <div className="grid gap-4 sm:grid-cols-2">
+              {imageUrl ? (
+                <a
+                  href={imageUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open full size"
+                  className="block h-40 overflow-hidden rounded-xl border bg-muted/30 focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={imageUrl} alt={name} className="size-full object-cover" />
+                </a>
+              ) : (
+                <div className="flex h-40 items-center justify-center rounded-xl border border-dashed bg-muted/20 px-4 text-center text-sm text-muted-foreground">
+                  No store image available
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {lat !== null && lng !== null ? (
+                  <div className="h-40 w-full overflow-hidden rounded-xl border">
+                    <ProspectMap
+                      latitude={lat}
+                      longitude={lng}
+                      label={name}
+                      className="overscroll-contain"
+                    />
+                  </div>
+                ) : (
+                  <div className="flex h-40 items-center justify-center rounded-xl border border-dashed bg-muted/20 px-4 text-center text-sm text-muted-foreground">
+                    No pinned location for this prospect
+                  </div>
+                )}
+
+                {mapsUrl && (
+                  <a
+                    href={mapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-sm text-xs font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    <MapPin className="size-3.5" />
+                    Open in Google Maps
+                    <ExternalLink className="size-3 opacity-70" />
+                  </a>
+                )}
               </div>
-            )}
+            </div>
 
             {(prospect.schedule || prospect.remarks) && (
               <section
@@ -353,7 +478,7 @@ export function ProspectDetailsModal({
                     </dt>
                     <dd className="min-w-0">
                       <span className="block text-sm font-semibold text-foreground">
-                        {formatPH(prospect.schedule)}
+                        {formatSchedule(prospect.schedule)}
                       </span>
                       {scheduleRelative && (
                         <span
@@ -382,13 +507,13 @@ export function ProspectDetailsModal({
               </section>
             )}
 
-            <Section title="Prospect">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+            {/* Each group is its own panel so a record reads as four small
+                blocks rather than one long field list. */}
+            <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+              <Section title="Prospect" icon={User}>
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
                 <Field label="Customer Code" value={text(prospect.customer_code)} />
                 <Field label="Type" value={text(prospect.type)} />
-                {prospect.customer_id != null && (
-                  <Field label="Customer ID" value={text(prospect.customer_id)} />
-                )}
                 <Field label="Probability" value={<ProbabilityBadge value={prospect.percentage} />} />
                 <Field label="Store Type" value={text(storeTypeName)} />
                 <Field label="Prospect Date" value={formatDateValue(prospect.prospect_date)} />
@@ -396,8 +521,8 @@ export function ProspectDetailsModal({
               </dl>
             </Section>
 
-            <Section title="Store">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+            <Section title="Store" icon={Building2}>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
                 <Field label="Store Name" value={text(prospect.store_name)} />
                 <Field label="Store Signage" value={text(prospect.store_signage)} />
                 <Field label="Price Type" value={text(prospect.price_type)} />
@@ -405,70 +530,45 @@ export function ProspectDetailsModal({
               </dl>
             </Section>
 
-            <Section title="Contact">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+            <Section title="Contact" icon={Phone}>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
                 <Field label="Contact Number" value={text(prospect.contact_number)} />
                 <Field label="Telephone" value={text(prospect.tel_number)} />
                 <Field label="Email" value={text(prospect.customer_email)} />
               </dl>
             </Section>
 
-            <Section title="Financial">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
-                <Field label="Payment Term" value={text(prospect.payment_term)} />
+            <Section title="Financial" icon={Wallet}>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+                <Field label="Payment Term" value={text(paymentTermName)} />
                 <Field label="Customer TIN" value={text(prospect.customer_tin)} />
                 <Field label="Bank Details" value={text(prospect.bank_details)} />
               </dl>
             </Section>
 
-            <Section title="Location">
-              <dl className="grid grid-cols-2 gap-x-6 gap-y-4">
+            <Section title="Location" icon={MapPin}>
+              <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
                 <Field label="Barangay" value={text(prospect.brgy)} />
                 <Field label="City / Municipality" value={text(prospect.city)} />
                 <Field label="Province" value={text(prospect.province)} />
                 <Field label="Coordinates" value={coordLabel} />
               </dl>
-              {lat !== null && lng !== null ? (
-                <div className="h-56 w-full overflow-hidden rounded-xl border">
-                  <ProspectMap
-                    latitude={lat}
-                    longitude={lng}
-                    label={name}
-                    className="overscroll-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-32 items-center justify-center rounded-xl border border-dashed bg-muted/20 text-sm text-muted-foreground">
-                  No pinned location for this prospect
-                </div>
-              )}
-
-              {mapsUrl && (
-                <a
-                  href={mapsUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
-                >
-                  <MapPin className="size-4" />
-                  Open in Google Maps
-                  <ExternalLink className="size-3.5 opacity-70" />
-                </a>
-              )}
             </Section>
 
             {prospect.otherDetails && (
-              <Section title="Other Details">
+              <Section title="Other Details" icon={FileText}>
                 <p className="text-sm whitespace-pre-wrap break-words text-foreground/80">
                   {prospect.otherDetails}
                 </p>
               </Section>
             )}
+              </div>
             </div>
           )}
         </div>
 
-        <DialogFooter className="gap-2 border-t bg-muted/20 px-6 py-4 sm:justify-end">
+        {(hasFooterActions || action !== null) && (
+        <DialogFooter className="shrink-0 gap-2 border-t bg-muted/20 px-6 py-4 sm:justify-end">
           {action === null && (
             <>
               {canDrop && (
@@ -494,6 +594,12 @@ export function ProspectDetailsModal({
                   Follow-up
                 </Button>
               )}
+              {canLogOutcome && (
+                <Button variant="outline" onClick={() => setAction("logOutcome")} disabled={isSubmitting}>
+                  <CheckCheck className="size-4" />
+                  Log Follow-up Outcome
+                </Button>
+              )}
               {canConvert && (
                 <Button onClick={() => setAction("convert")} disabled={isSubmitting}>
                   <CheckCheck className="size-4" />
@@ -514,7 +620,7 @@ export function ProspectDetailsModal({
             </>
           )}
 
-          {(action === "contact" || action === "followUp") && (
+          {isFormStep && (
             <>
               <Button variant="outline" onClick={() => setAction(null)} disabled={isSubmitting}>
                 Cancel
@@ -524,7 +630,8 @@ export function ProspectDetailsModal({
                 disabled={
                   isSubmitting ||
                   probabilityInput.trim() === "" ||
-                  (action === "followUp" && !schedule)
+                  (action === "followUp" && !schedule) ||
+                  (action === "logOutcome" && remarks.trim() === "")
                 }
               >
                 {isSubmitting ? (
@@ -571,6 +678,7 @@ export function ProspectDetailsModal({
             </div>
           )}
         </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

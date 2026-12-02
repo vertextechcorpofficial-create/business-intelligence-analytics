@@ -1,5 +1,5 @@
 import { formatDistanceStrict } from "date-fns";
-import { toUtcDate } from "./datetime";
+import { scheduleInstant } from "./datetime";
 import type { ProspectStatus } from "../types";
 
 /** A follow-up due within this many days is flagged as "due soon". */
@@ -12,7 +12,7 @@ export type ScheduleUrgency = "none" | "overdue" | "soon" | "later";
 /**
  * Classifies a follow-up schedule into an urgency bucket using the project's
  * deadline tones: overdue → destructive, due soon → warning, otherwise neutral.
- * @param {string | null} value - The stored UTC schedule value.
+ * @param {string | null} value - The stored PHT schedule value.
  * @param {number | null} nowMs - "Now" captured from state (keeps render pure).
  * @returns {ScheduleUrgency} The urgency bucket.
  */
@@ -20,7 +20,7 @@ export function getScheduleUrgency(
   value: string | null | undefined,
   nowMs: number | null
 ): ScheduleUrgency {
-  const date = toUtcDate(value);
+  const date = scheduleInstant(value);
   if (!date || nowMs === null) return "none";
   const diff = date.getTime() - nowMs;
   if (diff < 0) return "overdue";
@@ -36,7 +36,7 @@ export function formatScheduleRelative(
   value: string | null | undefined,
   nowMs: number | null
 ): string | null {
-  const date = toUtcDate(value);
+  const date = scheduleInstant(value);
   if (!date || nowMs === null) return null;
   return formatDistanceStrict(date, new Date(nowMs), { addSuffix: true });
 }
