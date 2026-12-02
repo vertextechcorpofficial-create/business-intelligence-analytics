@@ -15,17 +15,28 @@ import type {
   CustomerProspect,
   Salesman,
   StoreType,
+  PaymentTerm,
   ProspectingDataPayload,
   ProspectGroupedItem,
   ProspectStatus,
 } from "./types";
 import { normalizeProspectStatus } from "./utils/prospect-status";
 
-type StatusTab = "pending" | "contacted" | "converted" | "dropped" | "all";
+type StatusTab = "all" | "pending" | "contacted" | "converted" | "dropped";
+
+/** Label for an unset master-lookup FK. */
+const NOT_SET_LABEL = "Not set";
+
+// Master rows carry stray whitespace ("P.J.  Sales" alongside "P.J. Sales"), which
+// split one salesman into two merged blocks that render identically. Collapsing the
+// runs makes the label the grouping key it looks like.
+const cleanLabel = (value: string) => value.replace(/\s+/g, " ").trim();
 
 // `matches` lists the statuses a tab covers; null means "everything".
 // Contacted deliberately covers both `contacted` and `follow-up`, so a prospect
 // with a scheduled follow-up stays under the Contacted tab.
+// "All" leads the bar: it is the default view, and trailing it pushed the
+// catch-all tab to the far right of the row.
 const STATUS_TABS: {
   value: StatusTab;
   label: string;
@@ -33,6 +44,14 @@ const STATUS_TABS: {
   dot: string;
   active: string;
 }[] = [
+  {
+    value: "all",
+    label: "All",
+    matches: null,
+    dot: "bg-muted-foreground/50",
+    active:
+      "data-[state=active]:bg-primary/10 data-[state=active]:text-primary dark:data-[state=active]:bg-primary/10 dark:data-[state=active]:text-primary data-[state=active]:ring-primary/30",
+  },
   {
     value: "pending",
     label: "Pending",
@@ -65,14 +84,6 @@ const STATUS_TABS: {
     active:
       "data-[state=active]:bg-destructive/10 data-[state=active]:text-destructive dark:data-[state=active]:bg-destructive/10 dark:data-[state=active]:text-destructive data-[state=active]:ring-destructive/30",
   },
-  {
-    value: "all",
-    label: "All",
-    matches: null,
-    dot: "bg-muted-foreground/50",
-    active:
-      "data-[state=active]:bg-primary/10 data-[state=active]:text-primary dark:data-[state=active]:bg-primary/10 dark:data-[state=active]:text-primary data-[state=active]:ring-primary/30",
-  },
 ];
 
 export default function ProspectingBiaModule() {
@@ -83,9 +94,10 @@ export default function ProspectingBiaModule() {
   const [prospects, setProspects] = React.useState<CustomerProspect[]>([]);
   const [salesmen, setSalesmen] = React.useState<Salesman[]>([]);
   const [storeTypes, setStoreTypes] = React.useState<StoreType[]>([]);
+  const [paymentTerms, setPaymentTerms] = React.useState<PaymentTerm[]>([]);
 
   // Filter selections
-  const [statusTab, setStatusTab] = React.useState<StatusTab>("pending");
+  const [statusTab, setStatusTab] = React.useState<StatusTab>("all");
   const [selectedSalesmen, setSelectedSalesmen] = React.useState<string[]>([]);
   const [selectedAreas, setSelectedAreas] = React.useState<string[]>([]);
   const [selectedStoreTypes, setSelectedStoreTypes] = React.useState<string[]>([]);
@@ -105,6 +117,7 @@ export default function ProspectingBiaModule() {
       setProspects(data.customerProspects || []);
       setSalesmen(data.salesmen || []);
       setStoreTypes(data.storeTypes || []);
+      setPaymentTerms(data.paymentTerms || []);
     } catch (err: unknown) {
       console.error(err);
       setError(err instanceof Error ? err.message : "An unexpected error occurred.");
@@ -117,14 +130,22 @@ export default function ProspectingBiaModule() {
     loadData();
   }, [loadData]);
 
-  // Map IDs to Names
+  // Map IDs to the master record. Keys are stringified: Directus returns FK ids as
+  // numbers but the payload is JSON, so a mixed number/string id must still resolve.
+  // The code travels with the name because several salesman records share one name.
   const salesmenMap = React.useMemo(() => {
-    return new Map(salesmen.map((s) => [s.id, s.salesman_name]));
+    return new Map(
+      salesmen.map((s) => [String(s.id), { name: s.salesman_name, code: s.salesman_code ?? null }])
+    );
   }, [salesmen]);
 
   const storeTypesMap = React.useMemo(() => {
-    return new Map(storeTypes.map((t) => [t.id, t.store_type]));
+    return new Map(storeTypes.map((t) => [String(t.id), t.store_type]));
   }, [storeTypes]);
+
+  const paymentTermsMap = React.useMemo(() => {
+    return new Map(paymentTerms.map((t) => [String(t.id), t.payment_name]));
+  }, [paymentTerms]);
 
   // Flatten the prospects into grouped rows (grouped by salesman → province → store type)
   const allCombinations = React.useMemo<ProspectGroupedItem[]>(() => {
@@ -133,10 +154,15 @@ export default function ProspectingBiaModule() {
 
     for (const p of prospects) {
       const status = normalizeProspectStatus(p.prospect_status);
-      const salesmanName = (p.salesman_id ? salesmenMap.get(p.salesman_id) : null) || "Unknown Salesman";
-      const province = (p.province && p.province.trim()) || "Unknown Area";
-      const storeTypeName = (p.store_type ? storeTypesMap.get(p.store_type) : null) || "Unknown Store Type";
-      const customerName = (p.customer_name && p.customer_name.trim()) || "Unknown Customer";
+      const salesman = p.salesman_id ? salesmenMap.get(String(p.salesman_id)) : null;
+      const salesmanName = cleanLabel(salesman?.name || "Unknown Salesman");
+      const province = cleanLabel((p.province && p.province.trim()) || "Unknown Area");
+      const storeTypeName = cleanLabel(
+        (p.store_type ? storeTypesMap.get(String(p.store_type)) : null) || NOT_SET_LABEL
+      );
+      const customerName = cleanLabel(
+        (p.customer_name && p.customer_name.trim()) || "Unknown Customer"
+      );
       const probability =
         p.percentage === null || p.percentage === undefined || String(p.percentage).trim() === ""
           ? null
@@ -146,7 +172,18 @@ export default function ProspectingBiaModule() {
       const key = `${p.id}||${salesmanName}||${province}||${storeTypeName}||${customerName}||${probability}||${status}||${schedule ?? ""}`;
       if (!seen.has(key)) {
         seen.add(key);
-        list.push({ id: p.id, salesmanName, province, storeTypeName, customerName, probability, status, schedule });
+        list.push({
+          id: p.id,
+          salesmanId: p.salesman_id ?? null,
+          salesmanName,
+          salesmanCode: salesman?.code ?? null,
+          province,
+          storeTypeName,
+          customerName,
+          probability,
+          status,
+          schedule,
+        });
       }
     }
 
@@ -154,6 +191,10 @@ export default function ProspectingBiaModule() {
     return list.sort((a, b) => {
       const cmpSalesman = a.salesmanName.localeCompare(b.salesmanName);
       if (cmpSalesman !== 0) return cmpSalesman;
+
+      // Same name, different master record: keep each record's rows together.
+      const cmpCode = (a.salesmanCode ?? "").localeCompare(b.salesmanCode ?? "");
+      if (cmpCode !== 0) return cmpCode;
 
       const cmpProvince = a.province.localeCompare(b.province);
       if (cmpProvince !== 0) return cmpProvince;
@@ -253,9 +294,17 @@ export default function ProspectingBiaModule() {
   );
 
   const selectedSalesmanName =
-    (selectedProspect?.salesman_id ? salesmenMap.get(selectedProspect.salesman_id) : null) || "Unknown Salesman";
+    (selectedProspect?.salesman_id
+      ? salesmenMap.get(String(selectedProspect.salesman_id))?.name
+      : null) || "Unknown Salesman";
+  // Both master lookups are integer FKs; an unset FK renders as "Not set"
+  // instead of the old "Unknown Store Type" placeholder.
   const selectedStoreTypeName =
-    (selectedProspect?.store_type ? storeTypesMap.get(selectedProspect.store_type) : null) || "Unknown Store Type";
+    (selectedProspect?.store_type ? storeTypesMap.get(String(selectedProspect.store_type)) : null) ||
+    NOT_SET_LABEL;
+  const selectedPaymentTermName =
+    (selectedProspect?.payment_term ? paymentTermsMap.get(String(selectedProspect.payment_term)) : null) ||
+    NOT_SET_LABEL;
 
   if (error) {
     return (
@@ -329,6 +378,7 @@ export default function ProspectingBiaModule() {
         }}
         salesmanName={selectedSalesmanName}
         storeTypeName={selectedStoreTypeName}
+        paymentTermName={selectedPaymentTermName}
         onChanged={loadData}
       />
     </div>

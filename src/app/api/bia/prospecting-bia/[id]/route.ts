@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { UpdateProspectSchema } from "@/modules/business-intelligence-analytics/prospecting-bia/types";
-import { phLocalToUtcIso } from "@/modules/business-intelligence-analytics/prospecting-bia/utils/datetime";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -75,17 +74,21 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       payload.remarks = remarks.trim() ? remarks.trim() : null;
     }
 
-    // Marketing input: schedule is captured in PH wall-clock and stored in UTC.
+    // Marketing input: the schedule is the PH wall clock the user picked, stored
+    // as picked (QA.md §12 — no timezone conversion on write or read).
+    // An explicit empty/null value clears it — that is how a completed
+    // follow-up cycle is closed before the next one is scheduled.
     if (schedule) {
-      const [datePart, timePart] = schedule.split("T");
-      const utcSchedule = phLocalToUtcIso(datePart, timePart || "00:00");
-      if (!utcSchedule) {
+      const picked = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2})/.exec(schedule);
+      if (!picked) {
         return NextResponse.json(
           { success: false, message: "Invalid schedule date/time." },
           { status: 400 }
         );
       }
-      payload.schedule = utcSchedule;
+      payload.schedule = `${picked[1]}T${picked[2]}:${picked[3]}:00`;
+    } else if (schedule === null || schedule === "") {
+      payload.schedule = null;
     }
 
     const res = await fetch(`${DIRECTUS_BASE}/items/customer_prospect/${recordId}`, {
