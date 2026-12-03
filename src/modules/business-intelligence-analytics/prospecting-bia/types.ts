@@ -46,6 +46,14 @@ export const StoreTypeSchema = z.object({
 
 export type StoreType = z.infer<typeof StoreTypeSchema>;
 
+export const PaymentTermSchema = z.object({
+  id: z.number(),
+  payment_name: z.string().optional().nullable(),
+  payment_days: z.number().optional().nullable(),
+});
+
+export type PaymentTerm = z.infer<typeof PaymentTermSchema>;
+
 export const CustomerProspectSchema = z.object({
   id: z.number(),
   salesman_id: z.number().optional().nullable(),
@@ -101,12 +109,16 @@ export interface ProspectingDataPayload {
   customerProspects: CustomerProspect[];
   salesmen: Salesman[];
   storeTypes: StoreType[];
+  paymentTerms: PaymentTerm[];
 }
 
 /** One flattened row of the grouped Prospecting BIA table. */
 export interface ProspectGroupedItem {
   id: number;
+  /** Master record the prospect points at; several records can share one display name. */
+  salesmanId: number | null;
   salesmanName: string;
+  salesmanCode: string | null;
   province: string;
   storeTypeName: string;
   customerName: string;
