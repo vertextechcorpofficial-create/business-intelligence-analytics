@@ -11,12 +11,21 @@ import {
 } from "@/components/ui/table";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from "@/components/ui/empty";
-import { CalendarClock, MapPin } from "lucide-react";
-import { cn } from "@/lib/utils";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { CalendarClock, ChevronLeft, ChevronRight, MapPin } from "lucide-react";
+import { cn, titleCase } from "@/lib/utils";
 
 import type { ProspectGroupedItem, ProspectStatus } from "../types";
-import { formatPH, formatPHDayMonth } from "../utils/datetime";
+import { formatSchedule, formatScheduleDayMonth } from "../utils/datetime";
 import {
   FOLLOW_UP_TERMINAL_LABEL,
   SCHEDULE_URGENCY_PILL,
@@ -36,79 +45,55 @@ type ProspectingBiaTableProps = {
 /** Column widths, rebalanced depending on whether the Schedule column renders. */
 const COLUMN_WIDTHS = {
   withSchedule: {
-    salesman: "w-[15%]",
-    area: "w-[13%]",
-    storeType: "w-[14%]",
-    customer: "w-[19%]",
-    probability: "w-[11%]",
-    status: "w-[12%]",
+    salesman: "w-[22%]",
+    area: "w-[12%]",
+    storeType: "w-[13%]",
+    customer: "w-[17%]",
+    probability: "w-[10%]",
+    status: "w-[11%]",
+    schedule: "w-[15%]",
   },
   withoutSchedule: {
-    salesman: "w-[18%]",
-    area: "w-[15%]",
+    salesman: "w-[24%]",
+    area: "w-[14%]",
     storeType: "w-[16%]",
-    customer: "w-[23%]",
-    probability: "w-[13%]",
-    status: "w-[15%]",
+    customer: "w-[20%]",
+    probability: "w-[12%]",
+    status: "w-[14%]",
+    schedule: "w-[16%]",
   },
 };
 
-const toTitleCase = (str: string) => {
-  if (!str) return "";
-  return str
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
-};
+const PAGE_SIZE_OPTIONS = [10, 25, 50, 100];
+const PAGE_SIZE_STORAGE_KEY = "fm.prospecting-bia.prospecting.rows";
 
-const getInitials = (name: string) => {
-  if (!name) return "";
-  const parts = name.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0].substring(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-};
-
-const getStoreTypeBadge = (storeTypeName: string) => {
-  const clean = storeTypeName.trim().toLowerCase();
-  const display = toTitleCase(storeTypeName);
-
-  if (clean.includes("market") || clean.includes("stall")) {
-    return (
-      <Badge className="bg-amber-500/10 hover:bg-amber-500/15 text-amber-700 dark:text-amber-400 border-amber-500/20 font-semibold px-2.5 py-0.5 rounded-md text-xs select-none border">
-        {display}
-      </Badge>
-    );
-  } else if (clean.includes("supermarket") || clean.includes("grocery") || clean.includes("groceries")) {
-    return (
-      <Badge className="bg-purple-500/10 hover:bg-purple-500/15 text-purple-700 dark:text-purple-400 border-purple-500/20 font-semibold px-2.5 py-0.5 rounded-md text-xs select-none border">
-        {display}
-      </Badge>
-    );
-  } else if (clean.includes("convenience") || clean.includes("minimart") || clean.includes("store")) {
-    return (
-      <Badge className="bg-sky-500/10 hover:bg-sky-500/15 text-sky-700 dark:text-sky-400 border-sky-500/20 font-semibold px-2.5 py-0.5 rounded-md text-xs select-none border">
-        {display}
-      </Badge>
-    );
-  } else if (clean.includes("wholesale") || clean.includes("dealer")) {
-    return (
-      <Badge className="bg-emerald-500/10 hover:bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/20 font-semibold px-2.5 py-0.5 rounded-md text-xs select-none border">
-        {display}
-      </Badge>
-    );
-  } else {
-    return (
-      <Badge className="bg-slate-500/10 hover:bg-slate-500/15 text-slate-700 dark:text-slate-400 border-slate-500/20 font-semibold px-2.5 py-0.5 rounded-md text-xs select-none border">
-        {display}
-      </Badge>
-    );
-  }
-};
-
+/**
+ * Merged-cell shell. Row height is driven by padding plus the tallest inline
+ * badge, so both stay small — `py-1.5` keeps a row near 32px.
+ */
 const HEAD_CELL =
-  "font-bold text-foreground border-r border-b border-border px-4 py-3 sticky top-0 bg-muted/90 backdrop-blur-xs z-10";
+  "sticky top-0 z-10 h-8 border-r border-b border-border bg-muted px-3 text-xs font-semibold text-foreground";
+const CELL = "border-r border-b border-border px-3 py-1.5 align-middle text-xs";
+
+/** Store-type pill. Buckets map to semantic tokens, never raw palette colours. */
+const STORE_TYPE_TONE: Record<string, string> = {
+  warning: "border-warning/25 bg-warning/10 text-warning",
+  info: "border-info/25 bg-info/10 text-info",
+  success: "border-success/25 bg-success/10 text-success",
+  primary: "border-primary/25 bg-primary/10 text-primary",
+  muted: "border-border bg-muted text-muted-foreground",
+};
+
+function storeTypeTone(storeTypeName: string) {
+  const clean = storeTypeName.trim().toLowerCase();
+  if (clean.includes("market") || clean.includes("stall")) return STORE_TYPE_TONE.warning;
+  if (clean.includes("grocery") || clean.includes("grocer") || clean.includes("supermarket"))
+    return STORE_TYPE_TONE.info;
+  if (clean.includes("convenience") || clean.includes("minimart") || clean.includes("store"))
+    return STORE_TYPE_TONE.success;
+  if (clean.includes("wholesale") || clean.includes("dealer")) return STORE_TYPE_TONE.primary;
+  return STORE_TYPE_TONE.muted;
+}
 
 /** Follow-up schedule cell — colour-coded by urgency (overdue / soon / later). */
 function ScheduleCell({
@@ -130,9 +115,9 @@ function ScheduleCell({
     return (
       <Badge
         variant="outline"
-        title={`Follow-up ${terminal.toLowerCase()} · was scheduled ${formatPH(schedule)}`}
+        title={`Follow-up ${terminal.toLowerCase()} · was scheduled ${formatSchedule(schedule)}`}
         className={cn(
-          "border font-semibold whitespace-nowrap",
+          "border px-1.5 py-0 text-[11px] font-semibold whitespace-nowrap",
           status === "converted"
             ? "border-success/30 bg-success/10 text-success"
             : "border-border bg-muted text-muted-foreground"
@@ -144,25 +129,32 @@ function ScheduleCell({
   }
 
   // Urgency applies whenever a follow-up is still live — a contacted prospect
-  // that carries a schedule counts too (legacy rows predating the follow-up status).
+  // that carries a schedule counts too (rows predating the follow-up status).
   const actionable = status === "contacted" || status === "follow-up";
   const urgency = actionable ? getScheduleUrgency(schedule, nowMs) : "none";
   const relative = formatScheduleRelative(schedule, nowMs);
 
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+    <div className="flex items-center gap-1.5">
       <Badge
         variant="outline"
-        title={relative ? `${formatPH(schedule)} (${relative})` : formatPH(schedule)}
-        className={cn("gap-1 border font-semibold whitespace-nowrap", SCHEDULE_URGENCY_PILL[urgency])}
+        title={
+          relative
+            ? `${formatSchedule(schedule)} (${relative})`
+            : formatSchedule(schedule)
+        }
+        className={cn(
+          "gap-1 border px-1.5 py-0 text-[11px] font-semibold whitespace-nowrap",
+          SCHEDULE_URGENCY_PILL[urgency]
+        )}
       >
-        <CalendarClock className="size-3" />
-        {formatPHDayMonth(schedule)}
+        <CalendarClock className="size-2.5" />
+        {formatScheduleDayMonth(schedule)}
       </Badge>
       {relative && (
         <span
           className={cn(
-            "text-[11px] whitespace-nowrap",
+            "truncate text-[10px]",
             urgency === "overdue" ? "text-destructive" : "text-muted-foreground"
           )}
         >
@@ -171,6 +163,49 @@ function ScheduleCell({
       )}
     </div>
   );
+}
+
+type RowSpans = {
+  salesman: Record<number, number>;
+  province: Record<number, number>;
+  storeType: Record<number, number>;
+};
+
+/** Counts consecutive runs per column so the first row of each run renders the merged cell. */
+function buildRowSpans(rows: ProspectGroupedItem[]): RowSpans {
+  const salesman: Record<number, number> = {};
+  const province: Record<number, number> = {};
+  const storeType: Record<number, number> = {};
+
+  let i = 0;
+  while (i < rows.length) {
+    let j = i;
+    // salesman_id, not the name: the master table holds several records per person
+    // (P.J. Sales is 93 PANG-KAS, 1002 PANG-SJDE), and each record groups on its own.
+    while (j < rows.length && rows[j].salesmanId === rows[i].salesmanId) j++;
+    salesman[i] = j - i;
+
+    let k = i;
+    while (k < j) {
+      let l = k;
+      while (l < j && rows[l].province === rows[k].province) l++;
+      province[k] = l - k;
+
+      let m = k;
+      while (m < l) {
+        let n = m;
+        while (n < l && rows[n].storeTypeName === rows[m].storeTypeName) n++;
+        storeType[m] = n - m;
+        m = n;
+      }
+
+      k = l;
+    }
+
+    i = j;
+  }
+
+  return { salesman, province, storeType };
 }
 
 export default function ProspectingBiaTable({ data, onSelectCustomer, showSchedule }: ProspectingBiaTableProps) {
@@ -182,52 +217,49 @@ export default function ProspectingBiaTable({ data, onSelectCustomer, showSchedu
     setNowMs(Date.now());
   }, []);
 
-  // Pre-calculate rowspans for Salesman, Area (Province), and Store Type
-  const rowSpans = React.useMemo(() => {
-    const salesmanSpans: number[] = new Array(data.length).fill(0);
-    const provinceSpans: number[] = new Array(data.length).fill(0);
-    const storeTypeSpans: number[] = new Array(data.length).fill(0);
+  const [pageSize, setPageSize] = React.useState(10);
+  const [page, setPage] = React.useState(1);
+  const [pageInput, setPageInput] = React.useState("1");
 
-    let i = 0;
-    while (i < data.length) {
-      let j = i;
-      // Count consecutive items with the same Salesman
-      while (j < data.length && data[j].salesmanName === data[i].salesmanName) {
-        j++;
-      }
-      const salesmanCount = j - i;
-      salesmanSpans[i] = salesmanCount;
+  // The page size is a per-table preference (QA §11), so it survives a reload.
+  // Written only when the user picks one — a mount-time write would clobber the
+  // stored value before this effect had read it.
+  React.useEffect(() => {
+    const stored = Number(window.localStorage.getItem(PAGE_SIZE_STORAGE_KEY));
+    if (PAGE_SIZE_OPTIONS.includes(stored)) setPageSize(stored);
+  }, []);
 
-      // Inside this Salesman group, calculate Province spans
-      let k = i;
-      while (k < j) {
-        let l = k;
-        while (l < j && data[l].province === data[k].province) {
-          l++;
-        }
-        provinceSpans[k] = l - k;
+  // Pages hold exactly `pageSize` rows; a merge that would cross the page edge
+  // simply restarts on the next page.
+  React.useEffect(() => {
+    setPage(1);
+  }, [data, pageSize]);
 
-        // Inside this Province group, calculate Store Type spans
-        let m = k;
-        while (m < l) {
-          let n = m;
-          while (n < l && data[n].storeTypeName === data[m].storeTypeName) {
-            n++;
-          }
-          storeTypeSpans[m] = n - m;
-          m = n;
-        }
+  const totalRows = data.length;
+  const totalPages = Math.max(1, Math.ceil(totalRows / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const startIndex = (currentPage - 1) * pageSize;
+  const pageRows = React.useMemo(
+    () => data.slice(startIndex, startIndex + pageSize),
+    [data, startIndex, pageSize]
+  );
 
-        k = l;
-      }
+  React.useEffect(() => {
+    setPageInput(String(currentPage));
+  }, [currentPage]);
 
-      i = j;
-    }
+  const commitPage = () => {
+    const typed = Number(pageInput);
+    const next = Number.isFinite(typed)
+      ? Math.min(Math.max(1, Math.trunc(typed)), totalPages)
+      : currentPage;
+    setPage(next);
+    setPageInput(String(next));
+  };
 
-    return { salesmanSpans, provinceSpans, storeTypeSpans };
-  }, [data]);
+  const rowSpans = React.useMemo(() => buildRowSpans(pageRows), [pageRows]);
 
-  if (data.length === 0) {
+  if (totalRows === 0) {
     return (
       <Card className="border">
         <CardContent className="flex flex-col items-center justify-center py-12">
@@ -244,121 +276,131 @@ export default function ProspectingBiaTable({ data, onSelectCustomer, showSchedu
 
   return (
     <Card className="border shadow-xs overflow-hidden">
-      <CardHeader className="bg-muted/30 border-b px-4 py-3 flex flex-row items-center justify-between">
+      <CardHeader className="flex flex-row items-center justify-between border-b bg-muted/30 px-4 py-3">
         <CardTitle className="text-base font-bold tracking-tight text-foreground">
           Prospecting Grouped View
         </CardTitle>
-        <Badge variant="outline" className="font-semibold text-xs py-0.5">
-          {data.length} unique records
+        <Badge variant="outline" className="text-xs font-semibold py-0.5">
+          {totalRows} unique records
         </Badge>
       </CardHeader>
       <CardContent className="p-0">
-        <div className="overflow-auto max-h-[60vh] scrollbar-thin">
-          <Table className="w-full border-collapse">
-            <TableHeader className="relative z-10">
-              <TableRow className="hover:bg-transparent bg-muted/25">
-                <TableHead className={`${HEAD_CELL} ${w.salesman}`}>Salesman</TableHead>
-                <TableHead className={`${HEAD_CELL} ${w.area}`}>Area (Province)</TableHead>
-                <TableHead className={`${HEAD_CELL} ${w.storeType}`}>Store Type</TableHead>
-                <TableHead className={`${HEAD_CELL} ${w.customer}`}>Customer Name</TableHead>
-                <TableHead className={`${HEAD_CELL} ${w.probability}`}>Probability</TableHead>
-                <TableHead className={`${HEAD_CELL} ${w.status}${showSchedule ? "" : " border-r-0"}`}>Status</TableHead>
+        {/* The inner `table-container` div (from ui/table) scrolls on the x axis
+            only, which stops the sticky header from sticking. Neutralise it so
+            this div is the single scroll container for both axes. */}
+        <div className="max-h-[60vh] overflow-auto [&_[data-slot=table-container]]:overflow-visible">
+          <Table className="w-full table-fixed border-separate border-spacing-0 [&_td:first-child]:pl-4 [&_td:last-child]:pr-4 [&_th:first-child]:pl-4 [&_th:last-child]:pr-4">
+            <TableHeader>
+              <TableRow className="hover:bg-transparent">
+                <TableHead className={cn(HEAD_CELL, w.salesman, "border-l-4 border-l-primary")}>
+                  Salesman
+                </TableHead>
+                <TableHead className={cn(HEAD_CELL, w.area)}>Area (Province)</TableHead>
+                <TableHead className={cn(HEAD_CELL, w.storeType)}>Store Type</TableHead>
+                <TableHead className={cn(HEAD_CELL, w.customer)}>Customer Name</TableHead>
+                <TableHead className={cn(HEAD_CELL, w.probability)}>Probability</TableHead>
+                <TableHead className={cn(HEAD_CELL, w.status, !showSchedule && "border-r-0")}>
+                  Status
+                </TableHead>
                 {showSchedule && (
-                  <TableHead className={`${HEAD_CELL} w-[16%] border-r-0`}>Schedule</TableHead>
+                  <TableHead className={cn(HEAD_CELL, w.schedule, "border-r-0")}>Schedule</TableHead>
                 )}
               </TableRow>
             </TableHeader>
             <TableBody>
-              {data.map((item, idx) => {
-                const salesmanSpan = rowSpans.salesmanSpans[idx];
-                const provinceSpan = rowSpans.provinceSpans[idx];
-                const storeTypeSpan = rowSpans.storeTypeSpans[idx];
-                const customerLabel = toTitleCase(item.customerName);
+              {pageRows.map((item, idx) => {
+                const salesmanSpan = rowSpans.salesman[idx];
+                const provinceSpan = rowSpans.province[idx];
+                const storeTypeSpan = rowSpans.storeType[idx];
+                const customerLabel = titleCase(item.customerName);
 
                 return (
-                  <TableRow
-                    key={item.id}
-                    className="hover:bg-muted/10 transition-colors duration-150 border-b border-border last:border-0"
-                  >
-                    {/* Salesman column with rowSpan */}
+                  <TableRow key={item.id} className="hover:bg-muted/20">
                     {salesmanSpan > 0 && (
                       <TableCell
                         rowSpan={salesmanSpan}
-                        className="align-middle border-r border-b border-border px-4 py-3 bg-card border-l-4 border-l-primary"
+                        className={cn(CELL, "border-l-4 border-l-primary bg-card")}
                       >
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex items-center justify-center h-8 w-8 rounded-full bg-primary/10 text-primary font-black text-xs shrink-0 select-none border border-primary/20">
-                            {getInitials(item.salesmanName)}
+                        <div className="flex items-center gap-2">
+                          <div className="flex size-6 shrink-0 items-center justify-center rounded-full border border-primary/20 bg-primary/10 text-[10px] font-black text-primary select-none">
+                            {item.salesmanName
+                              .split(/\s+/)
+                              .map((part) => part.charAt(0))
+                              .join("")
+                              .slice(0, 2)}
                           </div>
-                          <span className="font-bold text-sm text-foreground tracking-tight block truncate" title={toTitleCase(item.salesmanName)}>
-                            {toTitleCase(item.salesmanName)}
+                          <span
+                            className="block truncate text-xs font-bold text-foreground"
+                            title={
+                              item.salesmanCode
+                                ? `${item.salesmanName} (${item.salesmanCode})`
+                                : item.salesmanName
+                            }
+                          >
+                            {item.salesmanName}
                           </span>
+                          {item.salesmanCode && (
+                            <span className="block truncate text-[10px] text-muted-foreground">
+                              {item.salesmanCode}
+                            </span>
+                          )}
                         </div>
                       </TableCell>
                     )}
 
-                    {/* Area/Province column with rowSpan */}
                     {provinceSpan > 0 && (
-                      <TableCell
-                        rowSpan={provinceSpan}
-                        className="align-middle border-r border-b border-border px-4 py-3 bg-card/30"
-                      >
-                        <div className="flex items-center gap-1.5 text-muted-foreground">
-                          <MapPin className="h-3.5 w-3.5 text-primary shrink-0" />
-                          <span className="text-xs font-semibold text-foreground/80 truncate" title={toTitleCase(item.province)}>
-                            {toTitleCase(item.province)}
+                      <TableCell rowSpan={provinceSpan} className={cn(CELL, "bg-muted/10")}>
+                        <span className="flex items-center gap-1 text-muted-foreground">
+                          <MapPin className="size-3 shrink-0 text-primary" />
+                          <span
+                            className="truncate text-xs font-semibold text-foreground/80"
+                            title={titleCase(item.province)}
+                          >
+                            {titleCase(item.province)}
                           </span>
-                        </div>
+                        </span>
                       </TableCell>
                     )}
 
-                    {/* Store Type column with rowSpan */}
                     {storeTypeSpan > 0 && (
-                      <TableCell
-                        rowSpan={storeTypeSpan}
-                        className="align-middle border-r border-b border-border px-4 py-3 bg-card/10"
-                      >
-                        {getStoreTypeBadge(item.storeTypeName)}
+                      <TableCell rowSpan={storeTypeSpan} className={CELL}>
+                        <Badge
+                          variant="outline"
+                          title={titleCase(item.storeTypeName)}
+                          className={cn(
+                            "max-w-full border px-1.5 py-0 text-[11px] font-semibold",
+                            storeTypeTone(item.storeTypeName)
+                          )}
+                        >
+                          <span className="truncate">{titleCase(item.storeTypeName)}</span>
+                        </Badge>
                       </TableCell>
                     )}
 
                     {/* Customer Name column — the entire cell opens the detail dialog */}
-                    <TableCell className="align-middle border-r border-b border-border p-0">
+                    <TableCell className="border-r border-b border-border p-0">
                       <button
                         type="button"
                         onClick={() => onSelectCustomer(item.id)}
                         title={customerLabel}
                         aria-label={`View details for ${customerLabel}`}
-                        className="flex h-full w-full items-center px-4 py-3 text-left font-medium text-foreground underline-offset-4 transition-colors hover:bg-muted/40 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
+                        className="flex h-full w-full items-center px-3 py-1.5 text-left text-xs font-medium text-foreground underline-offset-4 transition-colors hover:bg-muted/40 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
                       >
-                        <span className="min-w-0 truncate">{customerLabel}</span>
+                        <span className="block min-w-0 truncate">{customerLabel}</span>
                       </button>
                     </TableCell>
 
-                    {/* Probability column */}
-                    <TableCell className="align-middle border-r border-b border-border px-4 py-3">
+                    <TableCell className={CELL}>
                       <ProbabilityBadge value={item.probability} />
                     </TableCell>
 
-                    {/* Status column */}
-                    <TableCell
-                      className={
-                        showSchedule
-                          ? "align-middle border-r border-b border-border px-4 py-3"
-                          : "align-middle border-b border-border px-4 py-3"
-                      }
-                    >
+                    <TableCell className={cn(CELL, !showSchedule && "border-r-0")}>
                       <ProspectStatusBadge status={item.status} />
                     </TableCell>
 
-                    {/* Schedule column — only where it is meaningful (Contacted / All) */}
                     {showSchedule && (
-                      <TableCell className="align-middle border-b border-border px-4 py-3">
-                        <ScheduleCell
-                          schedule={item.schedule}
-                          nowMs={nowMs}
-                          status={item.status}
-                        />
+                      <TableCell className={cn(CELL, "border-r-0")}>
+                        <ScheduleCell schedule={item.schedule} nowMs={nowMs} status={item.status} />
                       </TableCell>
                     )}
                   </TableRow>
@@ -366,6 +408,73 @@ export default function ProspectingBiaTable({ data, onSelectCustomer, showSchedu
               })}
             </TableBody>
           </Table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 px-4 py-3 text-xs text-muted-foreground">
+          <span>
+            Showing {startIndex + 1}–{startIndex + pageRows.length} of {totalRows}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-4">
+            <div className="flex items-center gap-2">
+              <span>Rows per page</span>
+              <Select
+                value={String(pageSize)}
+                onValueChange={(value) => {
+                  setPageSize(Number(value));
+                  window.localStorage.setItem(PAGE_SIZE_STORAGE_KEY, value);
+                }}
+              >
+                <SelectTrigger aria-label="Rows per page" className="h-8 w-18 bg-background text-xs">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="max-h-60">
+                  {PAGE_SIZE_OPTIONS.map((size) => (
+                    <SelectItem key={size} value={String(size)}>
+                      {size}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {totalPages > 1 && (
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-8 w-8"
+                  aria-label="Previous page"
+                  disabled={currentPage <= 1}
+                  onClick={() => setPage(currentPage - 1)}
+                >
+                  <ChevronLeft className="size-4" />
+                </Button>
+                <Input
+                  aria-label="Page number"
+                  inputMode="numeric"
+                  className="h-8 w-12 bg-background text-center text-xs tabular-nums"
+                  value={pageInput}
+                  onChange={(event) => setPageInput(event.target.value)}
+                  onBlur={commitPage}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") commitPage();
+                  }}
+                />
+                <span>of {totalPages}</span>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-8 w-8"
+                  aria-label="Next page"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setPage(currentPage + 1)}
+                >
+                  <ChevronRight className="size-4" />
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       </CardContent>
     </Card>

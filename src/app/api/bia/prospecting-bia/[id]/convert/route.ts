@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { nowUTC } from "@/modules/business-intelligence-analytics/prospecting-bia/utils/datetime";
+import { phtNow } from "@/modules/business-intelligence-analytics/prospecting-bia/utils/datetime";
 import { normalizeProspectStatus } from "@/modules/business-intelligence-analytics/prospecting-bia/utils/prospect-status";
 
 export const runtime = "nodejs";
@@ -57,6 +57,40 @@ function num(value: number | string | null | undefined): number | null {
   if (value === null || value === undefined || value === "") return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Resolves a price type name to its `price_types.price_type_id`.
+ *
+ * `customer_prospect` only stores the plain-text `price_type`, and that table is
+ * written by other systems, so it cannot gain an FK. Price type names are assumed
+ * unique, which lets the conversion match by name and fill `customer.price_type_id`.
+ * @param {string | null | undefined} priceTypeName - The prospect's price type text.
+ * @returns {Promise<number | null>} The catalog id, or null when unmatched/offline.
+ */
+async function resolvePriceTypeId(priceTypeName: string | null | undefined): Promise<number | null> {
+  const name = priceTypeName?.trim().toLowerCase();
+  if (!name) return null;
+  try {
+    const res = await fetch(`${DIRECTUS_BASE}/items/price_types?fields=price_type_id,price_type_name&limit=-1`, {
+      headers: authHeaders(),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      console.error("[prospect convert] price type lookup failed:", res.status);
+      return null;
+    }
+    const json = (await res.json()) as {
+      data?: Array<{ price_type_id?: number; price_type_name?: string | null }>;
+    };
+    const match = (json.data ?? []).find(
+      (row) => (row.price_type_name ?? "").trim().toLowerCase() === name
+    );
+    return match?.price_type_id ?? null;
+  } catch (error) {
+    console.error("[prospect convert] price type lookup error:", error);
+    return null;
+  }
 }
 
 /**
@@ -159,6 +193,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     }
 
     // 6. Map prospect → customer (NOT-NULL fallbacks applied)
+    const priceTypeId = await resolvePriceTypeId(prospect.price_type);
     const coords = prospect.location?.coordinates;
     const fromGeo = Array.isArray(coords) && coords.length === 2;
     const longitude = fromGeo ? num(coords?.[0]) : num(prospect.longitude);
@@ -192,7 +227,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       company_code: prospect.company_code ?? -1,
       otherDetails: prospect.otherDetails ?? null,
       classification: prospect.classification ?? null,
-      date_entered: nowUTC(),
+      date_entered: phtNow(),
       isActive: 1,
       isVAT: prospect.isVAT ?? 0,
       isEWT: prospect.isEWT ?? 0,
@@ -204,6 +239,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
       prospect_id: recordId,
     };
     if (prospect.user_id) payload.user_id = prospect.user_id;
+    if (priceTypeId !== null) payload.price_type_id = priceTypeId;
 
     // 7. Insert
     const insertRes = await fetch(`${DIRECTUS_BASE}/items/customer`, {

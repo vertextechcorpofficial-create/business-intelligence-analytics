@@ -46,7 +46,12 @@ export async function GET(req: NextRequest) {
     const type = searchParams.get("type");
 
     if (type) {
-      if (type !== "customer_prospect" && type !== "salesman" && type !== "store_type") {
+      if (
+        type !== "customer_prospect" &&
+        type !== "salesman" &&
+        type !== "store_type" &&
+        type !== "payment_terms"
+      ) {
         return NextResponse.json(
           { error: "Invalid type parameter requested" },
           { status: 400 }
@@ -58,16 +63,19 @@ export async function GET(req: NextRequest) {
     }
 
     // Default: fetch all in parallel, across every prospect status
-    const [customerProspects, salesmen, storeTypes] = await Promise.all([
+    const [customerProspects, salesmen, storeTypes, paymentTerms] = await Promise.all([
       fetchFromDirectus("customer_prospect"),
       fetchFromDirectus("salesman"),
       fetchFromDirectus("store_type"),
+      // Master lookup for `customer_prospect.payment_term` (an integer FK).
+      fetchFromDirectus("payment_terms"),
     ]);
 
     return NextResponse.json({
       customerProspects,
       salesmen,
       storeTypes,
+      paymentTerms,
     });
   } catch (error: unknown) {
     const msg = error instanceof Error ? error.message : "Internal server error";
