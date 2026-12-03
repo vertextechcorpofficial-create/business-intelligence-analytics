@@ -58,6 +58,7 @@ import {
   X,
   GripVertical,
   Clock,
+  Eye,
 } from "lucide-react";
 import { IntercompanyEmployeeMasterlistRecord } from "../types";
 import {
@@ -300,8 +301,15 @@ export function EmployeeMasterlistExportModal({
     });
   };
 
-  // Active view mode: select fields vs arrange column order
-  const [viewMode, setViewMode] = useState<"fields" | "order">("fields");
+  // Active view mode: select fields vs arrange column order vs live output preview
+  const [viewMode, setViewMode] = useState<"fields" | "order" | "preview">("fields");
+
+  // Ordered columns for live output preview
+  const previewColumns = useMemo(() => {
+    return selectedColumnIds
+      .map((id) => EXPORT_COLUMNS.find((c) => c.id === id))
+      .filter((col): col is (typeof EXPORT_COLUMNS)[number] => Boolean(col));
+  }, [selectedColumnIds]);
 
   // Reordering helpers
   const moveColumnUp = (colId: string) => {
@@ -727,6 +735,19 @@ export function EmployeeMasterlistExportModal({
                     </Badge>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setViewMode("preview")}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-colors cursor-pointer ${
+                    viewMode === "preview"
+                      ? "bg-card text-foreground shadow-2xs font-bold border border-border/60"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Eye className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>Preview Output</span>
+                </button>
               </div>
 
               {viewMode === "order" && selectedColumnIds.length > 1 && (
@@ -977,6 +998,174 @@ export function EmployeeMasterlistExportModal({
                   </div>
                 )}
               </ScrollArea>
+            )}
+
+            {/* View 3: Live Output Preview */}
+            {viewMode === "preview" && (
+              <div className="border border-border/70 rounded-xl bg-muted/10 overflow-hidden flex flex-col">
+                {previewColumns.length === 0 || targetRecords.length === 0 ? (
+                  <div className="h-60 sm:h-72 flex flex-col items-center justify-center p-6 text-center text-muted-foreground space-y-2">
+                    <Eye className="h-8 w-8 text-muted-foreground/40" />
+                    <p className="text-sm font-semibold">
+                      {previewColumns.length === 0
+                        ? "No columns selected to preview"
+                        : "No employee records available"}
+                    </p>
+                    <p className="text-xs max-w-xs">
+                      {previewColumns.length === 0
+                        ? "Switch to \"Choose Fields\" to select at least one column for your export preview."
+                        : "Adjust your active filters or switch scope to \"All Records\" to preview output."}
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Preview Metadata Bar */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-border/60 bg-muted/30 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] font-semibold uppercase tracking-wide bg-card text-foreground border-border"
+                        >
+                          {format === "excel"
+                            ? "Excel (.xlsx)"
+                            : format === "pdf"
+                            ? `PDF (.pdf) • ${orientation}`
+                            : "CSV (.csv)"}
+                        </Badge>
+                        <span>
+                          Showing first{" "}
+                          <strong className="text-foreground">
+                            {Math.min(15, targetRecords.length)}
+                          </strong>{" "}
+                          of <strong className="text-foreground">{targetRecords.length}</strong>{" "}
+                          records
+                        </span>
+                      </div>
+                      <span className="text-[10px] text-muted-foreground">
+                        Exact column order &amp; alignment applied
+                      </span>
+                    </div>
+
+                    {/* PDF Document Header Simulation */}
+                    {format === "pdf" && (
+                      <div className="px-4 py-2.5 bg-card border-b border-border/60 flex items-center justify-between">
+                        <div>
+                          <p className="text-xs font-bold text-foreground">
+                            Intercompany Employee Masterlist Directory
+                          </p>
+                          <p className="text-[10px] text-muted-foreground">
+                            Generated: {new Date().toLocaleDateString()} • Total Records:{" "}
+                            {targetRecords.length} • Columns: {previewColumns.length}
+                          </p>
+                        </div>
+                        <Badge
+                          variant="secondary"
+                          className="text-[10px] capitalize bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20"
+                        >
+                          {orientation} A4
+                        </Badge>
+                      </div>
+                    )}
+
+                    {/* Scrollable Output Table Preview */}
+                    <div className="overflow-auto max-h-60 sm:max-h-64 bg-card">
+                      <table className="w-full border-collapse text-[11px]">
+                        <thead className="sticky top-0 z-10">
+                          <tr
+                            className={cn(
+                              "border-b",
+                              format === "pdf"
+                                ? "bg-slate-800 text-slate-100 dark:bg-slate-700 border-slate-700"
+                                : format === "excel"
+                                ? "bg-emerald-600/15 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-200 border-emerald-500/30"
+                                : "bg-muted text-foreground border-border"
+                            )}
+                          >
+                            {format === "excel" && (
+                              <th className="px-2 py-2 text-center font-mono text-[10px] text-muted-foreground border-r border-border/60 w-8 select-none bg-muted/60">
+                                #
+                              </th>
+                            )}
+                            {previewColumns.map((col, idx) => {
+                              const align = columnAlignments[col.id] || col.defaultAlignment;
+                              const alignClass =
+                                align === "center"
+                                  ? "text-center"
+                                  : align === "right"
+                                  ? "text-right"
+                                  : "text-left";
+                              return (
+                                <th
+                                  key={col.id}
+                                  className={cn(
+                                    "px-3 py-2 font-bold whitespace-nowrap border-r last:border-r-0",
+                                    format === "pdf"
+                                      ? "border-slate-700/70"
+                                      : "border-border/50",
+                                    alignClass
+                                  )}
+                                >
+                                  <span className="inline-flex items-center gap-1">
+                                    <span className="opacity-60 text-[9px] font-mono">
+                                      {idx + 1}.
+                                    </span>
+                                    <span>{col.label}</span>
+                                  </span>
+                                </th>
+                              );
+                            })}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/50">
+                          {targetRecords.slice(0, 15).map((rec, rowIdx) => (
+                            <tr
+                              key={rec.id}
+                              className={cn(
+                                "transition-colors hover:bg-muted/40",
+                                rowIdx % 2 === 1 ? "bg-muted/20" : "bg-card"
+                              )}
+                            >
+                              {format === "excel" && (
+                                <td className="px-2 py-1.5 text-center font-mono text-[10px] text-muted-foreground border-r border-border/50 bg-muted/30 select-none">
+                                  {rowIdx + 2}
+                                </td>
+                              )}
+                              {previewColumns.map((col) => {
+                                const align = columnAlignments[col.id] || col.defaultAlignment;
+                                const alignClass =
+                                  align === "center"
+                                    ? "text-center"
+                                    : align === "right"
+                                    ? "text-right"
+                                    : "text-left";
+                                return (
+                                  <td
+                                    key={col.id}
+                                    className={cn(
+                                      "px-3 py-1.5 whitespace-nowrap text-foreground/90 border-r border-border/40 last:border-r-0 max-w-[220px] truncate",
+                                      format === "csv" && "font-mono text-[10.5px]",
+                                      alignClass
+                                    )}
+                                    title={col.formatValue(rec)}
+                                  >
+                                    {col.formatValue(rec) || "—"}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {targetRecords.length > 15 && (
+                      <div className="px-3 py-1.5 text-center text-[10px] text-muted-foreground border-t border-border/60 bg-muted/20">
+                        + {targetRecords.length - 15} more employee records will be included in the downloaded file
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             )}
           </div>
         </div>
