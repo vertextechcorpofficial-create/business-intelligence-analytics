@@ -4,27 +4,6 @@ import { COOKIE_NAME } from "@/lib/auth-utils";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const LIST_ROUTES = new Set([
-  "logistics/on-time-dispatch/trips",
-  "logistics/on-time-delivery/orders",
-  "logistics/delivery-fulfillment/deliveries",
-  "logistics/fleet-utilization/vehicles",
-  "logistics/fleet-availability/vehicles",
-  "logistics/pm-compliance/vehicles",
-  "procurement/supplier-otif/purchase-orders",
-  "procurement/purchase-order-accuracy/lines",
-  "procurement/procurement-lead-time/purchase-orders",
-  "procurement/material-availability/lines",
-  "procurement/procurement-cost-savings/lines",
-  "scco/post-dispatch-reconciliation/deliveries",
-  "scco/rtv-rud-recording/deliveries",
-  "scco/dispatch-documentation/invoices",
-  "scco/dispatch-coordination/plans",
-  "scco/fleet-documentation/vehicles",
-  "scco/loading-verification/trips",
-  "sca/report-submission/reports",
-]);
-
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 function isValidDate(value: string | null): value is string {
@@ -54,12 +33,14 @@ async function proxy(
   const isSettings = path[0] === "settings";
   const isSettingsHistory = route === "settings/history";
   const isSettingsItem = isSettings && path.length === 2 && /^[1-9]\d*$/.test(path[1]);
-  const isList = LIST_ROUTES.has(route);
+  // The backend catalog can add KPI drill-downs without a frontend release.
+  // Segment validation above still prevents arbitrary path syntax.
+  const isResourceRoute = path.length >= 2 && !isSettings;
 
   if (isSettings && !isSettingsHistory && !isSettingsItem && path.length > 1) {
     return jsonError("Unknown Supply Chain KPI settings endpoint.", 404);
   }
-  if (!isSummary && !isList && !isSettings && !isSettingsHistory && !isSettingsItem) {
+  if (!isSummary && !isResourceRoute && !isSettings && !isSettingsHistory && !isSettingsItem) {
     return jsonError("Unknown Supply Chain KPI endpoint.", 404);
   }
 

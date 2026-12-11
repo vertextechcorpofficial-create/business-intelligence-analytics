@@ -141,12 +141,26 @@ function DrilldownDialog({
   loading: boolean;
   error?: string;
 }) {
-  const rows = (() => {
-    if (!data) return [];
-    if (Array.isArray(data)) return data as Record<string, unknown>[];
-    const rowCollection = Object.entries(data).find(([key, value]) => key !== "errors" && Array.isArray(value));
-    return rowCollection ? rowCollection[1] as Record<string, unknown>[] : [];
-  })();
+  const extractRows = (value: unknown, depth = 0): Record<string, unknown>[] => {
+    if (depth > 3 || value === null || value === undefined) return [];
+    if (Array.isArray(value)) {
+      return value.filter(item => item && typeof item === "object") as Record<string, unknown>[];
+    }
+    if (typeof value !== "object") return [];
+    const record = value as Record<string, unknown>;
+    const preferredKeys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines"];
+    for (const key of preferredKeys) {
+      const result = extractRows(record[key], depth + 1);
+      if (result.length) return result;
+    }
+    for (const [key, nested] of Object.entries(record)) {
+      if (["filters", "counts", "errors", "total", "page", "pageSize"].includes(key)) continue;
+      const result = extractRows(nested, depth + 1);
+      if (result.length) return result;
+    }
+    return [];
+  };
+  const rows = extractRows(data);
   const columns = rows.length ? Object.keys(rows[0]) : [];
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -83,10 +83,20 @@ export async function fetchSupplyChainDrilldown(
   pageSize = 25,
   signal?: AbortSignal,
 ) {
-  const path = drillDown.startsWith("/api/")
+  let path = drillDown.startsWith("/api/")
     ? drillDown
     : `/api/bia/supply-chain-kpi/${drillDown.replace(/^\/+/, "")}`;
-  const params = new URLSearchParams({ from, to, outcome, page: String(page), pageSize: String(pageSize) });
+  path = path.replace(
+    "/supply-chain-kpi/scco/documentation-completeness",
+    "/supply-chain-kpi/scco/dispatch-documentation",
+  );
+  const isWarehouseRoute = path.startsWith("/api/bia/warehouse-kpi/");
+  const params = new URLSearchParams({ from, to });
+  if (!isWarehouseRoute) {
+    params.set("outcome", outcome);
+    params.set("page", String(page));
+    params.set("pageSize", String(pageSize));
+  }
   return requestJson<SupplyChainDrilldownResponse>(`${path}?${params}`, signal);
 }
 
