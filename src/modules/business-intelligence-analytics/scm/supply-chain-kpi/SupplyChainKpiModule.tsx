@@ -1,0 +1,288 @@
+"use client";
+
+import { useState } from "react";
+import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  CircleAlert,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Separator } from "@/components/ui/separator";
+import { useSupplyChainKpi } from "./hooks/useSupplyChainKpi";
+import type { SupplyChainDepartment, SupplyChainKpi } from "./types";
+
+const departmentStyles: Record<string, { accent: string; badge: string; title: string }> = {
+  procurement: { accent: "bg-amber-500", badge: "bg-amber-500/10 text-amber-700 dark:text-amber-300", title: "text-amber-600 dark:text-amber-400" },
+  logistics: { accent: "bg-blue-500", badge: "bg-blue-500/10 text-blue-700 dark:text-blue-300", title: "text-blue-600 dark:text-blue-400" },
+  inbound: { accent: "bg-cyan-500", badge: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", title: "text-cyan-600 dark:text-cyan-400" },
+  outbound: { accent: "bg-cyan-500", badge: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", title: "text-cyan-600 dark:text-cyan-400" },
+  scco: { accent: "bg-indigo-500", badge: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300", title: "text-indigo-600 dark:text-indigo-400" },
+  sca: { accent: "bg-slate-500", badge: "bg-slate-500/10 text-slate-700 dark:text-slate-300", title: "text-slate-600 dark:text-slate-400" },
+};
+
+const reasonLabels: Record<string, string> = {
+  NOT_BUILT: "Not available yet",
+  NO_DATA: "No data for this period",
+  TRACK_ONLY: "For tracking only",
+  NO_WEIGHT: "Not scored (weight 0)",
+};
+
+const departmentLabels: Record<string, string> = {
+  procurement: "Procurement Dept. — PMPO",
+  logistics: "Logistics Department",
+  inbound: "Inbound Warehouse",
+  outbound: "Outbound Warehouse",
+  sca: "Supply Chain Admin (SCA)",
+  scco: "Coordination Officer (SCCO)",
+};
+
+function styleForDepartment(key: string) {
+  return departmentStyles[key.toLowerCase()] || {
+    accent: "bg-primary",
+    badge: "bg-primary/10 text-primary",
+    title: "text-primary",
+  };
+}
+
+function formatValue(value: number | null, unit: string, empty = "--") {
+  if (value === null || value === undefined) return empty;
+  if (unit === "PERCENT") return `${value.toFixed(2)}%`;
+  if (unit === "DAYS") return `${value.toFixed(1)} days`;
+  if (unit === "PESOS" || unit === "PESOS_PER_CASE") {
+    return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(value);
+  }
+  return new Intl.NumberFormat("en-PH", { maximumFractionDigits: 2 }).format(value);
+}
+
+function formatCounts(counts: SupplyChainKpi["counts"]) {
+  if (!counts) return "";
+  return Object.entries(counts)
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(([key, value]) => `${key.replace(/([a-z])([A-Z])/g, "$1 $2")}: ${value}`)
+    .join(" · ");
+}
+
+function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: SupplyChainKpi) => void }) {
+  const reason = kpi.reason ? reasonLabels[kpi.reason] || kpi.reason : undefined;
+  return (
+    <div className="group border-b px-1 py-2.5 transition-colors last:border-0 hover:bg-muted/30">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium leading-tight">{kpi.label}</p>
+          <p className="mt-1 truncate text-[11px] text-muted-foreground" title={formatCounts(kpi.counts)}>
+            {kpi.direction === "TRACK_ONLY" ? "Track only" : kpi.direction === "AT_MOST" ? "Lower is better" : "Higher is better"}
+            {formatCounts(kpi.counts) && ` · ${formatCounts(kpi.counts)}`}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {kpi.meetsTarget === true && <CheckCircle2 className="h-4 w-4 text-emerald-600" aria-label="Meets target" />}
+          {kpi.meetsTarget === false && <XCircle className="h-4 w-4 text-destructive" aria-label="Below target" />}
+          <div className="text-right leading-tight">
+            <p className="text-sm font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p>
+            <p className="text-[10px] text-muted-foreground">{kpi.target !== null ? `Target ${formatValue(kpi.target, kpi.unit)}` : kpi.score === null ? "No score" : `Score ${kpi.score.toFixed(1)}%`}</p>
+          </div>
+        </div>
+      </div>
+      {(reason || kpi.drillDown) && <div className="mt-1.5 flex items-center justify-between gap-2">
+        {reason ? <Badge variant="outline" className="h-5 text-[10px]">{reason}</Badge> : <span />}
+        {kpi.drillDown && (
+          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => onDrilldown(kpi)} aria-label={`View ${kpi.label} details`}>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </Button>
+        )}
+      </div>}
+    </div>
+  );
+}
+
+function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDepartment; onDrilldown: (kpi: SupplyChainKpi) => void }) {
+  const style = styleForDepartment(department.key);
+  const departmentReason = department.reason ? reasonLabels[department.reason] || department.reason : undefined;
+  return (
+    <Card className="h-full overflow-hidden rounded-lg">
+      <div className={`h-1.5 ${style.accent}`} />
+      <CardHeader className="px-4 pb-3 pt-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <CardTitle className={`text-lg ${style.title}`}>{departmentLabels[department.key.toLowerCase()] || department.label}</CardTitle>
+            <CardDescription className="mt-1">
+              {department.included ? `Weight covered ${department.weightCovered.toFixed(0)}%` : departmentReason || "Not included in score"}
+            </CardDescription>
+          </div>
+          <Badge className={style.badge}>{department.score === null ? "No score" : `${department.score.toFixed(1)}%`}</Badge>
+        </div>
+      </CardHeader>
+      <CardContent className="px-4 pb-4">
+        {department.kpis.map(kpi => <KpiRow key={kpi.key} kpi={kpi} onDrilldown={onDrilldown} />)}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DrilldownDialog({
+  kpi,
+  open,
+  onOpenChange,
+  data,
+  loading,
+  error,
+  page,
+  pageSize,
+  onPageChange,
+}: {
+  kpi?: SupplyChainKpi;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  data?: Record<string, unknown>;
+  loading: boolean;
+  error?: string;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
+}) {
+  const extractRows = (value: unknown, depth = 0): Record<string, unknown>[] => {
+    if (depth > 3 || value === null || value === undefined) return [];
+    if (Array.isArray(value)) {
+      return value.filter(item => item && typeof item === "object") as Record<string, unknown>[];
+    }
+    if (typeof value !== "object") return [];
+    const record = value as Record<string, unknown>;
+    const preferredKeys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines", "counts", "consolidations", "checks", "badOrders", "records", "results", "content", "sections", "weeks"];
+    for (const key of preferredKeys) {
+      const result = extractRows(record[key], depth + 1);
+      if (result.length) return result;
+    }
+    for (const [key, nested] of Object.entries(record)) {
+      if (["filters", "errors", "total", "page", "pageSize"].includes(key)) continue;
+      const result = extractRows(nested, depth + 1);
+      if (result.length) return result;
+    }
+    return [];
+  };
+  const rows = extractRows(data);
+  const columns = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
+  const total = typeof data?.total === "number" ? data.total : 0;
+  const currentPage = typeof data?.page === "number" ? data.page : page;
+  const currentPageSize = typeof data?.pageSize === "number" ? data.pageSize : pageSize;
+  const totalPages = Math.max(1, Math.ceil(total / currentPageSize));
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="flex h-[85vh] w-[96vw] max-w-7xl flex-col overflow-hidden p-4 sm:p-6">
+        <DialogHeader>
+          <DialogTitle>{kpi?.label || "KPI details"}</DialogTitle>
+          <DialogDescription>
+            {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 flex-1 overflow-auto rounded-md border">
+          {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
+          {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
+          {!loading && !error && rows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No detail rows were returned.</div>}
+          {!loading && !error && rows.length > 0 && (
+            <table className="w-max min-w-[1100px] text-left text-sm">
+              <thead className="sticky top-0 bg-muted/90 text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>{columns.map(column => <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold">{column.replace(/([a-z])([A-Z])/g, "$1 $2")}</th>)}</tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => <tr key={index} className="border-t">{columns.map(column => <td key={column} className="whitespace-nowrap px-3 py-2">{displayCell(row[column])}</td>)}</tr>)}
+              </tbody>
+            </table>
+          )}
+        </div>
+        {total > 0 && <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>Page {currentPage} of {totalPages} · {total.toLocaleString()} matching rows</span>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={loading || currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}><ChevronLeft className="h-3.5 w-3.5" /> Previous</Button>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={loading || currentPage >= totalPages} onClick={() => onPageChange(currentPage + 1)}>Next <ChevronRight className="h-3.5 w-3.5" /></Button>
+          </div>
+        </div>}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function displayCell(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "--";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export function SupplyChainKpiModule() {
+  const {
+    from,
+    to,
+    setFrom,
+    setTo,
+    summary,
+    loading,
+    error,
+    refresh,
+    selectedKpi,
+    setSelectedKpi,
+    openDrilldown,
+    drilldown,
+    drilldownPage,
+    drilldownPageSize,
+    changeDrilldownPage,
+    drilldownLoading,
+    drilldownError,
+  } = useSupplyChainKpi();
+  const [dialogOpen, setDialogOpen] = useState(false);
+
+  const handleDrilldown = (kpi: SupplyChainKpi) => {
+    setDialogOpen(true);
+    void openDrilldown(kpi);
+  };
+
+  return (
+    <div className="space-y-5 p-2 md:p-4">
+      <div className="border-b pb-4">
+        <div className="flex items-center justify-between gap-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-primary">
+          <span>Rooch Holdings <span className="px-1.5 text-muted-foreground">×</span> Men2 Manufacturing</span>
+          <span className="hidden tabular-nums text-muted-foreground sm:inline">{summary?.settingsVersion ? `v${summary.settingsVersion}` : "SCM"}</span>
+        </div>
+        <div className="mt-5 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div>
+            <h1 className="text-4xl font-bold tracking-tight md:text-5xl">Supply Chain KPIs</h1>
+            <p className="mt-3 text-sm text-muted-foreground md:text-base">Mother KPI: OTIF ≥ {summary?.overallTargetPercent?.toFixed(0) || "98"}% <span className="px-1.5">|</span> COO owns strategic supply planning <span className="px-1.5">|</span> Proposed departmental targets</p>
+            {loading && summary && <Badge variant="outline" className="mt-3 gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Refreshing data</Badge>}
+          </div>
+        <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-sm">
+          <label className="grid gap-1 text-xs font-medium text-muted-foreground">From<input type="date" value={from} onChange={event => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+          <label className="grid gap-1 text-xs font-medium text-muted-foreground">To<input type="date" value={to} onChange={event => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+          <Button variant="outline" size="icon" className="h-9 w-9" onClick={refresh} disabled={loading} aria-label="Refresh KPIs"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /></Button>
+        </div>
+      </div>
+      </div>
+
+      {error && <div className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive"><CircleAlert className="mt-0.5 h-4 w-4 shrink-0" /><span>{error}</span></div>}
+      {loading && !summary && <div className="flex min-h-[360px] items-center justify-center gap-2 rounded-xl border bg-card text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> Loading Supply Chain KPIs...</div>}
+      {!error && summary && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-y py-3 text-sm">
+            <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span><span className="text-2xl font-bold tabular-nums">{summary.overallScore === null ? "--" : `${summary.overallScore.toFixed(2)}%`}</span><span className="text-xs text-muted-foreground">target {summary.overallTargetPercent.toFixed(2)}%</span></div>
+            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
+          </div>
+          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+            {summary.departments.map(department => <DepartmentCard key={department.key} department={department} onDrilldown={handleDrilldown} />)}
+          </div>
+          <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground"><p>* KPI detail opens the source transactions for the selected period. Scores exclude KPIs without a usable score and re-weight the remaining data.</p><Separator /><p className="font-medium uppercase tracking-[0.18em]">Strategic planning 2027 <span className="px-1.5">/</span> Systemize. Control. Optimize. Scale.</p></div>
+        </>
+      )}
+
+      <DrilldownDialog kpi={selectedKpi} open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setSelectedKpi(undefined); }} data={drilldown} loading={drilldownLoading} error={drilldownError} page={drilldownPage} pageSize={drilldownPageSize} onPageChange={changeDrilldownPage} />
+    </div>
+  );
+}
+
+export default SupplyChainKpiModule;
