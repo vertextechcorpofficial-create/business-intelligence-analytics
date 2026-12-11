@@ -22,6 +22,8 @@ export function useSupplyChainKpi() {
   const [requestError, setRequestError] = useState<{ key: string; message: string }>();
   const [selectedKpi, setSelectedKpi] = useState<SupplyChainKpi>();
   const [drilldown, setDrilldown] = useState<SupplyChainDrilldownResponse>();
+  const [drilldownPage, setDrilldownPage] = useState(1);
+  const drilldownPageSize = 25;
   const [drilldownLoading, setDrilldownLoading] = useState(false);
   const [drilldownError, setDrilldownError] = useState<string>();
 
@@ -50,19 +52,29 @@ export function useSupplyChainKpi() {
     return () => controller.abort();
   }, [dateError, from, requestKey, to]);
 
-  async function openDrilldown(kpi: SupplyChainKpi) {
+  async function loadDrilldown(kpi: SupplyChainKpi, page: number) {
     if (!kpi.drillDown) return;
     setSelectedKpi(kpi);
+    setDrilldownPage(page);
     setDrilldown(undefined);
     setDrilldownError(undefined);
     setDrilldownLoading(true);
     try {
-      setDrilldown(await fetchSupplyChainDrilldown(kpi.drillDown, from, to));
+      setDrilldown(await fetchSupplyChainDrilldown(kpi.drillDown, from, to, "misses", page, drilldownPageSize));
     } catch (reason) {
       setDrilldownError(reason instanceof Error ? reason.message : "Unable to load KPI details.");
     } finally {
       setDrilldownLoading(false);
     }
+  }
+
+  function openDrilldown(kpi: SupplyChainKpi) {
+    void loadDrilldown(kpi, 1);
+  }
+
+  function changeDrilldownPage(page: number) {
+    if (!selectedKpi || page < 1) return;
+    void loadDrilldown(selectedKpi, page);
   }
 
   return {
@@ -78,6 +90,9 @@ export function useSupplyChainKpi() {
     setSelectedKpi,
     openDrilldown,
     drilldown,
+    drilldownPage,
+    drilldownPageSize,
+    changeDrilldownPage,
     drilldownLoading,
     drilldownError,
   };

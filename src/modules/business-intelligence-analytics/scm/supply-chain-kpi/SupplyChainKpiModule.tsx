@@ -3,6 +3,8 @@
 import { useState } from "react";
 import {
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   CheckCircle2,
   CircleAlert,
   ExternalLink,
@@ -133,6 +135,9 @@ function DrilldownDialog({
   data,
   loading,
   error,
+  page,
+  pageSize,
+  onPageChange,
 }: {
   kpi?: SupplyChainKpi;
   open: boolean;
@@ -140,6 +145,9 @@ function DrilldownDialog({
   data?: Record<string, unknown>;
   loading: boolean;
   error?: string;
+  page: number;
+  pageSize: number;
+  onPageChange: (page: number) => void;
 }) {
   const extractRows = (value: unknown, depth = 0): Record<string, unknown>[] => {
     if (depth > 3 || value === null || value === undefined) return [];
@@ -161,12 +169,11 @@ function DrilldownDialog({
     return [];
   };
   const rows = extractRows(data);
-  const summaryMetrics = (() => {
-    if (!data || Array.isArray(data)) return [];
-    const excluded = new Set(["filters", "errors", "total", "page", "pageSize", "items", "rows", "data", "counts", "consolidations", "checks", "badOrders", "records", "results", "content", "sections", "weeks"]);
-    return Object.entries(data).filter(([key, value]) => !excluded.has(key) && (value === null || ["number", "string", "boolean"].includes(typeof value)));
-  })();
   const columns = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
+  const total = typeof data?.total === "number" ? data.total : 0;
+  const currentPage = typeof data?.page === "number" ? data.page : page;
+  const currentPageSize = typeof data?.pageSize === "number" ? data.pageSize : pageSize;
+  const totalPages = Math.max(1, Math.ceil(total / currentPageSize));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[85vh] w-[96vw] max-w-7xl flex-col overflow-hidden p-4 sm:p-6">
@@ -176,9 +183,6 @@ function DrilldownDialog({
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
-        {!loading && !error && summaryMetrics.length > 0 && <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {summaryMetrics.map(([key, value]) => <div key={key} className="rounded-md border bg-muted/20 px-3 py-2"><p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]/g, " ")}</p><p className="mt-1 text-sm font-semibold">{displayCell(value)}</p></div>)}
-        </div>}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
@@ -194,7 +198,13 @@ function DrilldownDialog({
             </table>
           )}
         </div>
-        {typeof data?.total === "number" && <p className="text-xs text-muted-foreground">Showing page {String(data.page || 1)} of {data.total.toLocaleString()} matching rows.</p>}
+        {total > 0 && <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span>Page {currentPage} of {totalPages} · {total.toLocaleString()} matching rows</span>
+          <div className="flex items-center gap-1">
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={loading || currentPage <= 1} onClick={() => onPageChange(currentPage - 1)}><ChevronLeft className="h-3.5 w-3.5" /> Previous</Button>
+            <Button variant="outline" size="sm" className="h-8 gap-1" disabled={loading || currentPage >= totalPages} onClick={() => onPageChange(currentPage + 1)}>Next <ChevronRight className="h-3.5 w-3.5" /></Button>
+          </div>
+        </div>}
       </DialogContent>
     </Dialog>
   );
@@ -221,6 +231,9 @@ export function SupplyChainKpiModule() {
     setSelectedKpi,
     openDrilldown,
     drilldown,
+    drilldownPage,
+    drilldownPageSize,
+    changeDrilldownPage,
     drilldownLoading,
     drilldownError,
   } = useSupplyChainKpi();
@@ -267,7 +280,7 @@ export function SupplyChainKpiModule() {
         </>
       )}
 
-      <DrilldownDialog kpi={selectedKpi} open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setSelectedKpi(undefined); }} data={drilldown} loading={drilldownLoading} error={drilldownError} />
+      <DrilldownDialog kpi={selectedKpi} open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setSelectedKpi(undefined); }} data={drilldown} loading={drilldownLoading} error={drilldownError} page={drilldownPage} pageSize={drilldownPageSize} onPageChange={changeDrilldownPage} />
     </div>
   );
 }

@@ -91,11 +91,9 @@ export async function fetchSupplyChainDrilldown(
     "/supply-chain-kpi/scco/dispatch-documentation",
   );
   const isWarehouseRoute = path.startsWith("/api/bia/warehouse-kpi/");
-  const params = new URLSearchParams({ from, to });
+  const params = new URLSearchParams({ from, to, page: String(page), pageSize: String(pageSize) });
   if (!isWarehouseRoute) {
     params.set("outcome", outcome);
-    params.set("page", String(page));
-    params.set("pageSize", String(pageSize));
   }
   return requestJson<SupplyChainDrilldownResponse>(`${path}?${params}`, signal);
 }
