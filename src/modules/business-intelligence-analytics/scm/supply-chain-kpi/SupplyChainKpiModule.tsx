@@ -148,20 +148,25 @@ function DrilldownDialog({
     }
     if (typeof value !== "object") return [];
     const record = value as Record<string, unknown>;
-    const preferredKeys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines"];
+    const preferredKeys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines", "counts", "consolidations", "checks", "badOrders", "records", "results", "content", "sections", "weeks"];
     for (const key of preferredKeys) {
       const result = extractRows(record[key], depth + 1);
       if (result.length) return result;
     }
     for (const [key, nested] of Object.entries(record)) {
-      if (["filters", "counts", "errors", "total", "page", "pageSize"].includes(key)) continue;
+      if (["filters", "errors", "total", "page", "pageSize"].includes(key)) continue;
       const result = extractRows(nested, depth + 1);
       if (result.length) return result;
     }
     return [];
   };
   const rows = extractRows(data);
-  const columns = rows.length ? Object.keys(rows[0]) : [];
+  const summaryMetrics = (() => {
+    if (!data || Array.isArray(data)) return [];
+    const excluded = new Set(["filters", "errors", "total", "page", "pageSize", "items", "rows", "data", "counts", "consolidations", "checks", "badOrders", "records", "results", "content", "sections", "weeks"]);
+    return Object.entries(data).filter(([key, value]) => !excluded.has(key) && (value === null || ["number", "string", "boolean"].includes(typeof value)));
+  })();
+  const columns = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex h-[85vh] w-[96vw] max-w-7xl flex-col overflow-hidden p-4 sm:p-6">
@@ -171,6 +176,9 @@ function DrilldownDialog({
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
+        {!loading && !error && summaryMetrics.length > 0 && <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          {summaryMetrics.map(([key, value]) => <div key={key} className="rounded-md border bg-muted/20 px-3 py-2"><p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]/g, " ")}</p><p className="mt-1 text-sm font-semibold">{displayCell(value)}</p></div>)}
+        </div>}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
