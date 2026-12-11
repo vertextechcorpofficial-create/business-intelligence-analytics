@@ -1,0 +1,96 @@
+import { z } from "zod";
+import { sessionFetch } from "@/modules/business-intelligence-analytics/warehouse-kpi/api";
+import type {
+  SupplyChainDrilldownResponse,
+  SupplyChainSettings,
+  SupplyChainSummary,
+} from "./types";
+
+const kpiSchema = z.object({
+  key: z.string(),
+  label: z.string(),
+  unit: z.string(),
+  value: z.number().nullable(),
+  target: z.number().nullable(),
+  direction: z.string().nullable(),
+  score: z.number().nullable(),
+  meetsTarget: z.boolean().nullable(),
+  weight: z.number(),
+  included: z.boolean(),
+  reason: z.string().nullable(),
+  counts: z.record(z.string(), z.number().nullable()).nullable(),
+  drillDown: z.string().nullable(),
+  ruleDays: z.number().nullable().optional(),
+  ruleDaysMeaning: z.string().nullable().optional(),
+});
+
+const summarySchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  overallScore: z.number().nullable(),
+  overallTargetPercent: z.number(),
+  meetsTarget: z.boolean().nullable(),
+  weightCovered: z.number(),
+  departmentsIncluded: z.number(),
+  departmentsTotal: z.number(),
+  settingsVersion: z.number().nullable(),
+  settingsEffectiveFrom: z.string().nullable(),
+  departments: z.array(z.object({
+    key: z.string(),
+    label: z.string(),
+    weight: z.number(),
+    score: z.number().nullable(),
+    included: z.boolean(),
+    reason: z.string().nullable(),
+    weightCovered: z.number(),
+    kpis: z.array(kpiSchema),
+  })),
+});
+
+function errorMessage(data: unknown, status: number) {
+  if (data && typeof data === "object") {
+    const body = data as Record<string, unknown>;
+    if (typeof body.message === "string" && body.message.trim()) return body.message;
+    if (Array.isArray(body.errors)) return body.errors.filter(item => typeof item === "string").join(" ");
+  }
+  if (status === 401) return "Session expired or not authenticated.";
+  if (status === 403) return "Access denied.";
+  if (status >= 500) return "The Supply Chain KPI service is unavailable. Please retry.";
+  return `Request failed (${status}).`;
+}
+
+async function requestJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const response = await sessionFetch(path, { signal, cache: "no-store" });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(errorMessage(data, response.status));
+  return data as T;
+}
+
+export async function fetchSupplyChainSummary(from: string, to: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ from, to });
+  const data = await requestJson<unknown>(`/api/bia/supply-chain-kpi/summary?${params}`, signal);
+  const parsed = summarySchema.safeParse(data);
+  if (!parsed.success) throw new Error("The Supply Chain KPI service returned an invalid summary.");
+  return parsed.data as SupplyChainSummary;
+}
+
+export async function fetchSupplyChainDrilldown(
+  drillDown: string,
+  from: string,
+  to: string,
+  outcome: "misses" | "all" = "misses",
+  page = 1,
+  pageSize = 25,
+  signal?: AbortSignal,
+) {
+  const path = drillDown.startsWith("/api/")
+    ? drillDown
+    : `/api/bia/supply-chain-kpi/${drillDown.replace(/^\/+/, "")}`;
+  const params = new URLSearchParams({ from, to, outcome, page: String(page), pageSize: String(pageSize) });
+  return requestJson<SupplyChainDrilldownResponse>(`${path}?${params}`, signal);
+}
+
+export async function fetchSupplyChainSettings(signal?: AbortSignal) {
+  const data = await requestJson<unknown>("/api/bia/supply-chain-kpi/settings", signal);
+  return data as SupplyChainSettings;
+}
