@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   CalendarDays,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
+  Settings2,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -279,10 +281,11 @@ export function SupplyChainKpiModule() {
             <p className="mt-3 text-sm text-muted-foreground md:text-base">Mother KPI: OTIF ≥ {summary?.overallTargetPercent?.toFixed(0) || "98"}% <span className="px-1.5">|</span> COO owns strategic supply planning <span className="px-1.5">|</span> Proposed departmental targets</p>
             {loading && summary && <Badge variant="outline" className="mt-3 gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Refreshing data</Badge>}
           </div>
-        <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-sm">
-          <label className="grid gap-1 text-xs font-medium text-muted-foreground">From<input type="date" value={from} onChange={event => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
-          <label className="grid gap-1 text-xs font-medium text-muted-foreground">To<input type="date" value={to} onChange={event => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
-          <Button variant="outline" size="icon" className="h-9 w-9" onClick={refresh} disabled={loading} aria-label="Refresh KPIs"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /></Button>
+         <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-sm">
+           <label className="grid gap-1 text-xs font-medium text-muted-foreground">From<input type="date" value={from} onChange={event => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+           <label className="grid gap-1 text-xs font-medium text-muted-foreground">To<input type="date" value={to} onChange={event => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+           <Button asChild variant="outline" className="h-9"><Link href="/bia/scm/supply-chain-kpi/settings"><Settings2 className="mr-2 h-4 w-4" />Settings</Link></Button>
+           <Button variant="outline" size="icon" className="h-9 w-9" onClick={refresh} disabled={loading} aria-label="Refresh KPIs"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /></Button>
         </div>
       </div>
       </div>

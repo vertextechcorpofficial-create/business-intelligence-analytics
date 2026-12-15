@@ -58,7 +58,38 @@ export interface SupplyChainDrilldownResponse {
 }
 
 export interface SupplyChainSettings {
-  current: Record<string, unknown> | null;
-  next: Record<string, unknown> | null;
+  current: SupplyChainSettingsVersion | null;
+  next: SupplyChainSettingsVersion | null;
   editable: boolean;
+  history?: SupplyChainSettingsVersion[];
+}
+
+export interface SupplyChainSettingsKpi {
+  key: string;
+  label?: string;
+  unit?: KpiUnit;
+  direction: string;
+  target: number | null;
+  weight: number;
+  ruleDays?: number | null;
+  ruleDaysMeaning?: string | null;
+}
+
+export interface SupplyChainSettingsDepartment {
+  key: string;
+  label?: string;
+  weight: number;
+  kpis: SupplyChainSettingsKpi[];
+}
+
+export interface SupplyChainSettingsVersion {
+  id?: number;
+  effectiveFrom: string;
+  overallTargetPercent: number;
+  reason?: string | null;
+  departments: SupplyChainSettingsDepartment[];
+  createdAt?: string | null;
+  createdBy?: number | null;
+  cancelledAt?: string | null;
+  cancelledBy?: number | null;
 }
