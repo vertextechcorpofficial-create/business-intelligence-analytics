@@ -122,7 +122,7 @@ function TrendPreview({ data, kpi, rows }: { data?: Record<string, unknown>; kpi
   const records = points.filter(point => point && typeof point === "object") as Record<string, unknown>[];
   const dateKey = trendDateKey(records);
   let chartData: Record<string, unknown>[] = records.map(record => ({ ...record, target: kpi.target, label: dateKey ? String(record[dateKey]) : "" }));
-  let seriesKeys = ["dayPercent", "cumulativePercent", "percent", "score", "value"].filter(key => records.some(record => typeof record[key] === "number"));
+  let seriesKeys = ["dayPercent", "cumulativePercent", "scorePercent", "percent", "score", "value"].filter(key => records.some(record => typeof record[key] === "number"));
   let derived = false;
 
   if (!chartData.length && rows.length) {
@@ -150,6 +150,12 @@ function TrendPreview({ data, kpi, rows }: { data?: Record<string, unknown>; kpi
   if (!chartData.length || !seriesKeys.length) return null;
   const chartMetricName = seriesKeys[0] === "records" ? "Records" : seriesKeys[0]?.replace(/([a-z])([A-Z])/g, "$1 $2");
   return <div className="space-y-2 rounded-lg border bg-muted/20 p-4"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{derived && seriesKeys[0] !== "records" ? `${chartMetricName} over time` : derived ? "Records over time" : "Trend preview"}</p><p className="text-sm text-muted-foreground">{derived ? "Derived from dated drill-down rows for the selected period." : "Time-series data returned by the KPI source."}</p></div><div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}><CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} /><YAxis domain={kpi.unit === "PERCENT" || !derived ? [0, 100] : [0, "auto"]} unit={kpi.unit === "PERCENT" || !derived ? "%" : ""} tick={{ fontSize: 11 }} /><Tooltip /><Legend /><Line type="monotone" dataKey={seriesKeys[0]} name={chartMetricName} stroke="#2563eb" strokeWidth={2} dot={false} connectNulls={false} />{seriesKeys[1] && <Line type="monotone" dataKey={seriesKeys[1]} name={seriesKeys[1] === "cumulativePercent" ? "Cumulative %" : seriesKeys[1]} stroke="#16a34a" strokeWidth={2} dot={false} connectNulls={false} />}{(kpi.target !== null && (!derived || seriesKeys[0] !== "records")) && <Line type="monotone" dataKey="target" name="Target" stroke="#f97316" strokeDasharray="5 5" dot={false} />}</LineChart></ResponsiveContainer></div></div>;
+}
+
+function CalculationSummary({ data, kpi }: { data?: Record<string, unknown>; kpi: SupplyChainKpi }) {
+  const excluded = new Set(["filters", "errors", "total", "page", "pageSize", "items", "rows", "data", "days", "weeks", "sections", "counts"]);
+  const metrics = Object.entries(data || {}).filter(([key, value]) => !excluded.has(key) && (value === null || ["number", "string", "boolean"].includes(typeof value)));
+  return <div className="rounded-lg border bg-muted/20 p-4"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Calculation context</p>{metrics.length ? <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">{metrics.map(([key, value]) => <div key={key}><p className="text-[10px] uppercase tracking-wide text-muted-foreground">{key.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]/g, " ")}</p><p className="mt-1 text-sm font-semibold">{displayCell(value, key)}</p></div>)}</div> : <p className="mt-2 text-sm text-muted-foreground">The backend calculated this {kpi.label} score, but the drill-down response does not include the denominator or scoring formula. The rows below are source evidence, not a complete reconstruction of the percentage.</p>}</div>;
 }
 
 function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: SupplyChainKpi) => void }) {
@@ -248,7 +254,12 @@ function DrilldownDialog({
     return [];
   };
   const rows = extractRows(data);
-  const columns = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
+  const visibleRows = rows.filter(row => {
+    const isScoringSection = "pointsPossible" in row || "scorePercent" in row;
+    if (!isScoringSection) return true;
+    return row.scorePercent !== null && row.scorePercent !== undefined && Number(row.pointsPossible) > 0;
+  });
+  const columns = Array.from(new Set(visibleRows.flatMap(row => Object.keys(row))));
   const total = typeof data?.total === "number" ? data.total : 0;
   const currentPage = typeof data?.page === "number" ? data.page : page;
   const currentPageSize = typeof data?.pageSize === "number" ? data.pageSize : pageSize;
@@ -262,18 +273,18 @@ function DrilldownDialog({
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
-        {kpi && <><div className="rounded-lg border bg-muted/20 p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div>{(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <><Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>{showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}</>}</>}
+        {kpi && <><div className="rounded-lg border bg-muted/20 p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div><CalculationSummary data={data} kpi={kpi} />{(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <><Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>{showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}</>}</>}
         <div className="h-[min(40vh,360px)] min-h-[240px] flex-none overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
-          {!loading && !error && rows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No detail rows were returned.</div>}
-          {!loading && !error && rows.length > 0 && (
-            <table className="w-max min-w-[1100px] text-left text-sm">
+          {!loading && !error && visibleRows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No graded detail rows were returned.</div>}
+          {!loading && !error && visibleRows.length > 0 && (
+            <table className={`${columns.length <= 5 ? "w-full min-w-full" : "w-max min-w-[1100px]"} text-left text-sm`}>
               <thead className="sticky top-0 bg-muted/90 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>{columns.map(column => <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold">{column.replace(/([a-z])([A-Z])/g, "$1 $2")}</th>)}</tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => <tr key={index} className="border-t">{columns.map(column => <td key={column} className="whitespace-nowrap px-3 py-2">{displayCell(row[column])}</td>)}</tr>)}
+                {visibleRows.map((row, index) => <tr key={index} className="border-t">{columns.map(column => <td key={column} className="whitespace-nowrap px-3 py-2">{displayCell(row[column], column)}</td>)}</tr>)}
               </tbody>
             </table>
           )}
@@ -290,8 +301,8 @@ function DrilldownDialog({
   );
 }
 
-function displayCell(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "--";
+function displayCell(value: unknown, key?: string): string {
+  if (value === null || value === undefined || value === "") return key && /score|percent/i.test(key) ? "Not graded" : "--";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return JSON.stringify(value);
   const text = String(value);
