@@ -3,6 +3,7 @@ import { sessionFetch } from "@/modules/business-intelligence-analytics/warehous
 import type {
   SupplyChainDrilldownResponse,
   SupplyChainSettings,
+  SupplyChainSettingsVersion,
   SupplyChainSummary,
 } from "./types";
 
@@ -59,8 +60,11 @@ function errorMessage(data: unknown, status: number) {
   return `Request failed (${status}).`;
 }
 
-async function requestJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await sessionFetch(path, { signal, cache: "no-store" });
+async function requestJson<T>(path: string, options?: RequestInit | AbortSignal): Promise<T> {
+  const requestOptions = typeof AbortSignal !== "undefined" && options instanceof AbortSignal
+    ? { signal: options }
+    : options ?? {};
+  const response = await sessionFetch(path, { cache: "no-store", ...requestOptions });
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(errorMessage(data, response.status));
   return data as T;
@@ -101,4 +105,29 @@ export async function fetchSupplyChainDrilldown(
 export async function fetchSupplyChainSettings(signal?: AbortSignal) {
   const data = await requestJson<unknown>("/api/bia/supply-chain-kpi/settings", signal);
   return data as SupplyChainSettings;
+}
+
+export async function fetchSupplyChainSettingsHistory(signal?: AbortSignal) {
+  const data = await requestJson<unknown>("/api/bia/supply-chain-kpi/settings/history", signal);
+  return data as SupplyChainSettingsVersion[];
+}
+
+export async function saveSupplyChainSettings(payload: unknown, signal?: AbortSignal) {
+  return requestJson<SupplyChainSettingsVersion>("/api/bia/supply-chain-kpi/settings", {
+    method: "POST",
+    signal,
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function cancelSupplyChainSettings(id: number, signal?: AbortSignal) {
+  const response = await sessionFetch(`/api/bia/supply-chain-kpi/settings/${id}`, {
+    method: "DELETE",
+    signal,
+    cache: "no-store",
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(errorMessage(data, response.status));
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   CalendarDays,
   ChevronLeft,
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   Loader2,
   RefreshCw,
+  Settings2,
   XCircle,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -214,7 +216,29 @@ function displayCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "--";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+  const text = String(value);
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  const dateTimeMatch = /^(\d{4})-(\d{2})-(\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?$/.test(text);
+  if (!dateOnlyMatch && !dateTimeMatch) return text;
+
+  const date = dateOnlyMatch
+    ? new Date(Number(dateOnlyMatch[1]), Number(dateOnlyMatch[2]) - 1, Number(dateOnlyMatch[3]))
+    : new Date(text);
+  if (Number.isNaN(date.getTime())) return text;
+
+  const datePart = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+  }).format(date);
+  if (dateOnlyMatch) return datePart;
+
+  const timePart = new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+  return `${datePart} at ${timePart}`;
 }
 
 export function SupplyChainKpiModule() {
@@ -257,10 +281,11 @@ export function SupplyChainKpiModule() {
             <p className="mt-3 text-sm text-muted-foreground md:text-base">Mother KPI: OTIF ≥ {summary?.overallTargetPercent?.toFixed(0) || "98"}% <span className="px-1.5">|</span> COO owns strategic supply planning <span className="px-1.5">|</span> Proposed departmental targets</p>
             {loading && summary && <Badge variant="outline" className="mt-3 gap-1.5"><Loader2 className="h-3 w-3 animate-spin" /> Refreshing data</Badge>}
           </div>
-        <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-sm">
-          <label className="grid gap-1 text-xs font-medium text-muted-foreground">From<input type="date" value={from} onChange={event => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
-          <label className="grid gap-1 text-xs font-medium text-muted-foreground">To<input type="date" value={to} onChange={event => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
-          <Button variant="outline" size="icon" className="h-9 w-9" onClick={refresh} disabled={loading} aria-label="Refresh KPIs"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /></Button>
+         <div className="flex flex-wrap items-end gap-2 rounded-xl border bg-card p-3 shadow-sm">
+           <label className="grid gap-1 text-xs font-medium text-muted-foreground">From<input type="date" value={from} onChange={event => setFrom(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+           <label className="grid gap-1 text-xs font-medium text-muted-foreground">To<input type="date" value={to} onChange={event => setTo(event.target.value)} className="h-9 rounded-md border bg-background px-2 text-sm text-foreground" /></label>
+           <Button asChild variant="outline" className="h-9"><Link href="/bia/scm/supply-chain-kpi/settings"><Settings2 className="mr-2 h-4 w-4" />Settings</Link></Button>
+           <Button variant="outline" size="icon" className="h-9 w-9" onClick={refresh} disabled={loading} aria-label="Refresh KPIs"><RefreshCw className={loading ? "h-4 w-4 animate-spin" : "h-4 w-4"} /></Button>
         </div>
       </div>
       </div>
