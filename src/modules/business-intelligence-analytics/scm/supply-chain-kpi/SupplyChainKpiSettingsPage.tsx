@@ -1,7 +1,7 @@
 "use client";
 
 import type { FormEvent } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -263,7 +263,7 @@ function VersionHistoryCard({
         const cancelled = Boolean(version.cancelledAt);
         const future = String(version.effectiveFrom) > phToday();
         const canCancel = Boolean(editable && !cancelled && future && version.id);
-        return <>
+        return <Fragment key={versionKey}>
           <TableRow key={versionKey} className="cursor-pointer" onClick={() => setExpandedId(expanded ? undefined : versionKey)}>
             <TableCell className="font-medium"><span className="mr-1 inline-flex align-middle">{expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</span>v{scalar(version.id)}</TableCell>
             <TableCell>{dateText(version.effectiveFrom)}</TableCell>
@@ -273,7 +273,7 @@ function VersionHistoryCard({
             <TableCell className="text-right">{canCancel ? <Button size="sm" variant="outline" disabled={busy} onClick={event => { event.stopPropagation(); onCancel(version.id); }}>Cancel version</Button> : <span className="text-xs text-muted-foreground">Not available</span>}</TableCell>
           </TableRow>
           {expanded && <TableRow key={`${versionKey}-details`}><TableCell colSpan={6} className="bg-muted/20"><div className="space-y-2 py-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Changes in v{scalar(version.id)}</p>{details.map(detail => <p key={detail} className="text-sm">{detail}</p>)}</div></TableCell></TableRow>}
-        </>;
+        </Fragment>;
       })}</TableBody></Table></div>}
     </CardContent>
   </Card>;
