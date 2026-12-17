@@ -73,6 +73,28 @@ function formatCounts(counts: SupplyChainKpi["counts"]) {
     .join(" · ");
 }
 
+function progressTone(score: number | null) {
+  if (score === null || score === undefined) return { track: "bg-muted", fill: "bg-muted-foreground/40", text: "text-muted-foreground", label: "No score" };
+  if (score >= 85) return { track: "bg-emerald-500/15", fill: "bg-emerald-500", text: "text-emerald-600 dark:text-emerald-400", label: "Good" };
+  if (score >= 75) return { track: "bg-yellow-500/15", fill: "bg-yellow-500", text: "text-yellow-600 dark:text-yellow-400", label: "Okay" };
+  if (score > 50) return { track: "bg-orange-500/15", fill: "bg-orange-500", text: "text-orange-600 dark:text-orange-400", label: "Warning" };
+  return { track: "bg-red-500/15", fill: "bg-red-500", text: "text-red-600 dark:text-red-400", label: "Bad" };
+}
+
+function ScoreProgress({ score, target, targetUnit = "PERCENT", actualValue, direction, compact = false }: { score: number | null; target?: number | null; targetUnit?: string; actualValue?: number | null; direction?: string | null; compact?: boolean }) {
+  const attainment = actualValue !== null && actualValue !== undefined && target !== null && target !== undefined && target > 0 && direction !== "TRACK_ONLY"
+    ? direction === "AT_MOST" ? (actualValue === 0 ? 100 : (target / actualValue) * 100) : (actualValue / target) * 100
+    : score;
+  const tone = progressTone(attainment);
+  const width = Math.max(0, Math.min(100, attainment ?? 0));
+  return <div className={compact ? "space-y-1" : "space-y-2"}>
+    <div className="flex items-center justify-between gap-3 text-xs"><span className={`font-medium ${tone.text}`}>{tone.label}</span><span className="tabular-nums text-muted-foreground">{attainment === null || attainment === undefined ? "--" : `${attainment.toFixed(1)}%`}{target !== undefined && target !== null ? ` · target ${formatValue(target, targetUnit)}` : ""}</span></div>
+    <div className={`h-2 w-full overflow-hidden rounded-full ${tone.track}`} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={attainment ?? 0}>
+      <div className={`h-full rounded-full transition-all duration-500 ${tone.fill}`} style={{ width: `${width}%` }} />
+    </div>
+  </div>;
+}
+
 function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: SupplyChainKpi) => void }) {
   const reason = kpi.reason ? reasonLabels[kpi.reason] || kpi.reason : undefined;
   return (
@@ -94,14 +116,12 @@ function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: 
           </div>
         </div>
       </div>
-      {(reason || kpi.drillDown) && <div className="mt-1.5 flex items-center justify-between gap-2">
+      <div className="mt-1.5 flex items-center justify-between gap-2">
         {reason ? <Badge variant="outline" className="h-5 text-[10px]">{reason}</Badge> : <span />}
-        {kpi.drillDown && (
-          <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => onDrilldown(kpi)} aria-label={`View ${kpi.label} details`}>
-            <ExternalLink className="h-3.5 w-3.5" />
-          </Button>
-        )}
-      </div>}
+        <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => onDrilldown(kpi)} aria-label={`View ${kpi.label} progress and details`}>
+          <ExternalLink className="h-3.5 w-3.5" />
+        </Button>
+      </div>
     </div>
   );
 }
@@ -122,6 +142,7 @@ function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDe
           </div>
           <Badge className={style.badge}>{department.score === null ? "No score" : `${department.score.toFixed(1)}%`}</Badge>
         </div>
+        <div className="mt-3"><ScoreProgress score={department.score} compact /></div>
       </CardHeader>
       <CardContent className="px-4 pb-4">
         {department.kpis.map(kpi => <KpiRow key={kpi.key} kpi={kpi} onDrilldown={onDrilldown} />)}
@@ -185,6 +206,7 @@ function DrilldownDialog({
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
+        {kpi && <div className="rounded-lg border bg-muted/20 p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div>}
         <div className="min-h-0 flex-1 overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
@@ -264,6 +286,7 @@ export function SupplyChainKpiModule() {
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const handleDrilldown = (kpi: SupplyChainKpi) => {
+    setSelectedKpi(kpi);
     setDialogOpen(true);
     void openDrilldown(kpi);
   };
@@ -294,10 +317,11 @@ export function SupplyChainKpiModule() {
       {loading && !summary && <div className="flex min-h-[360px] items-center justify-center gap-2 rounded-xl border bg-card text-sm text-muted-foreground"><Loader2 className="h-5 w-5 animate-spin" /> Loading Supply Chain KPIs...</div>}
       {!error && summary && (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-y py-3 text-sm">
-            <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span><span className="text-2xl font-bold tabular-nums">{summary.overallScore === null ? "--" : `${summary.overallScore.toFixed(2)}%`}</span><span className="text-xs text-muted-foreground">target {summary.overallTargetPercent.toFixed(2)}%</span></div>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
-          </div>
+           <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-y py-3 text-sm">
+             <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span><span className="text-2xl font-bold tabular-nums">{summary.overallScore === null ? "--" : `${summary.overallScore.toFixed(2)}%`}</span><span className="text-xs text-muted-foreground">target {summary.overallTargetPercent.toFixed(2)}%</span></div>
+             <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
+           </div>
+           <div className="mx-auto w-full max-w-3xl"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
           <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
             {summary.departments.map(department => <DepartmentCard key={department.key} department={department} onDrilldown={handleDrilldown} />)}
           </div>

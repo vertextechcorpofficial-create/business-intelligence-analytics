@@ -69,6 +69,12 @@ export function useSupplyChainKpi() {
   }
 
   function openDrilldown(kpi: SupplyChainKpi) {
+    if (!kpi.drillDown) {
+      setDrilldown(undefined);
+      setDrilldownError(undefined);
+      setDrilldownLoading(false);
+      return;
+    }
     void loadDrilldown(kpi, 1);
   }
 
