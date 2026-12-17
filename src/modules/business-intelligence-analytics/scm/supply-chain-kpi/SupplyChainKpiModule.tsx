@@ -195,7 +195,6 @@ function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDe
               {department.included ? `Weight covered ${department.weightCovered.toFixed(0)}%` : departmentReason || "Not included in score"}
             </CardDescription>
           </div>
-          <Badge className={statusTone.badge}>{department.score === null ? "No score" : `${department.score.toFixed(1)}%`}</Badge>
         </div>
         <div className="mt-3"><ScoreProgress score={department.score} compact /></div>
       </CardHeader>
