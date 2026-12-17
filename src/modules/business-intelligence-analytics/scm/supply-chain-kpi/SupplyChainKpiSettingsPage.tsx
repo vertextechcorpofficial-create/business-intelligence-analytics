@@ -143,6 +143,14 @@ function settingsPayload(version: SupplyChainSettingsVersion) {
   };
 }
 
+function scoringPayload(version: SupplyChainSettingsVersion) {
+  const payload = settingsPayload(version);
+  return {
+    overallTargetPercent: payload.overallTargetPercent,
+    departments: payload.departments,
+  };
+}
+
 function countChanges(version: SupplyChainSettingsVersion, previous?: SupplyChainSettingsVersion) {
   return describeChanges(version, previous).length === 0 ? "No scoring changes" : `${describeChanges(version, previous).length} change${describeChanges(version, previous).length === 1 ? "" : "s"}`;
 }
@@ -253,9 +261,9 @@ function VersionHistoryCard({
   const [expandedId, setExpandedId] = useState<string>();
 
   return <Card>
-    <CardHeader className="border-b bg-muted/20 pb-4"><CardTitle className="flex items-center gap-2"><History className="size-5 text-primary" />Version history</CardTitle><CardDescription>Click a version to view exact old-to-new changes. Overall target is the company-wide OTIF benchmark.</CardDescription></CardHeader>
+    <CardHeader className="border-b bg-muted/20 pb-4"><CardTitle className="flex items-center gap-2"><History className="size-5 text-primary" />Version history</CardTitle><CardDescription>Click a version to view exact old-to-new changes. Effective dates control scoring; created dates show when the version was saved. Overall target is the company-wide OTIF benchmark.</CardDescription></CardHeader>
     <CardContent className="pt-4">
-      {history.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No versions found.</p> : <div className="overflow-x-auto rounded-md border"><Table className="min-w-[980px]"><TableHeader><TableRow><TableHead className="w-32">Version</TableHead><TableHead className="w-40">Effective from</TableHead><TableHead className="w-44">Overall target (OTIF)</TableHead><TableHead>Reason</TableHead><TableHead className="w-32">Status</TableHead><TableHead className="w-40 text-right">Action</TableHead></TableRow></TableHeader><TableBody>{history.map((version, index) => {
+      {history.length === 0 ? <p className="py-6 text-center text-sm text-muted-foreground">No versions found.</p> : <div className="overflow-x-auto rounded-md border"><Table className="min-w-[960px]"><TableHeader><TableRow><TableHead className="w-32">Version</TableHead><TableHead className="w-40">Effective from</TableHead><TableHead className="w-40">Created</TableHead><TableHead className="w-44">Overall target (OTIF)</TableHead><TableHead>Reason</TableHead><TableHead className="w-32">Status</TableHead></TableRow></TableHeader><TableBody>{history.map((version, index) => {
         const previous = history[index + 1];
         const details = describeChanges(version, previous);
         const versionKey = String(version.id);
@@ -267,12 +275,12 @@ function VersionHistoryCard({
           <TableRow key={versionKey} className="cursor-pointer" onClick={() => setExpandedId(expanded ? undefined : versionKey)}>
             <TableCell className="font-medium"><span className="mr-1 inline-flex align-middle">{expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}</span>v{scalar(version.id)}</TableCell>
             <TableCell>{dateText(version.effectiveFrom)}</TableCell>
+            <TableCell>{dateText(version.createdAt)}</TableCell>
             <TableCell title="Company-wide OTIF target">{version.overallTargetPercent}%</TableCell>
             <TableCell className="max-w-[360px] truncate" title={scalar(version.reason, "No reason provided")}>{scalar(version.reason, "-")}</TableCell>
-            <TableCell><Badge variant={cancelled ? "outline" : future ? "secondary" : "outline"}>{cancelled ? "Cancelled" : future ? "Scheduled" : "Effective"}</Badge></TableCell>
-            <TableCell className="text-right">{canCancel ? <Button size="sm" variant="outline" disabled={busy} onClick={event => { event.stopPropagation(); onCancel(version.id); }}>Cancel version</Button> : <span className="text-xs text-muted-foreground">Not available</span>}</TableCell>
+            <TableCell><Badge variant="outline" className={cancelled ? "border-destructive/40 bg-destructive/10 text-destructive" : future ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300" : "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"}>{cancelled ? "Cancelled" : future ? "Scheduled" : "Effective"}</Badge></TableCell>
           </TableRow>
-          {expanded && <TableRow key={`${versionKey}-details`}><TableCell colSpan={6} className="bg-muted/20"><div className="space-y-2 py-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Changes in v{scalar(version.id)}</p>{details.map(detail => <p key={detail} className="text-sm">{detail}</p>)}</div></TableCell></TableRow>}
+          {expanded && <TableRow key={`${versionKey}-details`}><TableCell colSpan={6} className="bg-muted/20"><div className="space-y-2 py-2"><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Changes in v{scalar(version.id)}</p>{details.map(detail => <p key={detail} className="text-sm">{detail}</p>)}{canCancel && <Button size="sm" variant="outline" disabled={busy} onClick={() => onCancel(version.id)}>Cancel scheduled version</Button>}</div></TableCell></TableRow>}
         </Fragment>;
       })}</TableBody></Table></div>}
     </CardContent>
@@ -316,7 +324,7 @@ export default function SupplyChainKpiSettingsPage() {
 
   const current = settings?.current ?? null;
   const next = settings?.next ?? null;
-  const historySorted = useMemo(() => [...history].sort((a, b) => String(b.effectiveFrom).localeCompare(String(a.effectiveFrom)) || Number(b.id) - Number(a.id)), [history]);
+  const historySorted = useMemo(() => [...history].sort((a, b) => String(b.createdAt ?? "").localeCompare(String(a.createdAt ?? "")) || Number(b.id ?? 0) - Number(a.id ?? 0)), [history]);
   const timeline = useMemo(() => {
     const versions = historySorted.length
       ? historySorted
@@ -324,6 +332,9 @@ export default function SupplyChainKpiSettingsPage() {
     return [...versions].filter(version => !version.cancelledAt).sort((a, b) => String(b.effectiveFrom).localeCompare(String(a.effectiveFrom)));
   }, [current, historySorted, next]);
   const totalWeight = draft?.departments.reduce((total, department) => total + department.weight, 0) ?? 0;
+  const defaultVersion = useMemo(() => [...history].filter(version => !version.cancelledAt).sort((a, b) => Number(a.id ?? 0) - Number(b.id ?? 0))[0], [history]);
+  const draftMatchesSavedVersion = draft ? [current, next].filter((version): version is SupplyChainSettingsVersion => Boolean(version)).some(version => JSON.stringify(scoringPayload(version)) === JSON.stringify(scoringPayload(draft))) : true;
+  const resetDisabled = !defaultVersion || !draft || JSON.stringify(scoringPayload(defaultVersion)) === JSON.stringify(scoringPayload(draft));
 
   function updateDepartment(key: string, update: Partial<SupplyChainSettingsDepartment>) {
     setDraft(value => value ? ({
@@ -375,6 +386,10 @@ export default function SupplyChainKpiSettingsPage() {
       return;
     }
 
+    if (draftMatchesSavedVersion) {
+      setError("No settings changes detected. Update a target, weight, rule, or effective date before saving.");
+      return;
+    }
     setSaveConfirmOpen(true);
   }
 
@@ -385,7 +400,7 @@ export default function SupplyChainKpiSettingsPage() {
       return;
     }
     const payload = settingsPayload(draft);
-    const duplicate = [current, next].filter((version): version is SupplyChainSettingsVersion => Boolean(version)).some(version => JSON.stringify(settingsPayload(version)) === JSON.stringify(payload));
+    const duplicate = [current, next].filter((version): version is SupplyChainSettingsVersion => Boolean(version)).some(version => JSON.stringify(scoringPayload(version)) === JSON.stringify(scoringPayload(draft)));
     if (duplicate) {
       setSaveConfirmOpen(false);
       setError("No changes detected. Edit a target, weight, rule, effective date, or reason before saving a new version.");
@@ -482,7 +497,7 @@ export default function SupplyChainKpiSettingsPage() {
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3"><div className="space-y-2"><Label htmlFor="scm-effectiveFrom">Effective from (PH time)</Label><Input id="scm-effectiveFrom" type="date" value={draft.effectiveFrom} onChange={event => setDraft(value => value ? { ...value, effectiveFrom: event.target.value } : value)} /></div><div className="space-y-2"><Label htmlFor="scm-overallTarget">Overall target (%)</Label><Input id="scm-overallTarget" type="number" min="0.01" max="100" step="0.01" value={draft.overallTargetPercent} onChange={event => setDraft(value => value ? { ...value, overallTargetPercent: Number(event.target.value) } : value)} /></div><div className="space-y-2"><Label htmlFor="scm-reason">Reason / change note (optional)</Label><Input id="scm-reason" placeholder="Shown in version history" maxLength={500} value={draft.reason || ""} onChange={event => setDraft(value => value ? { ...value, reason: event.target.value } : value)} /></div></div>
             <div className="space-y-5"><h3 className="font-medium">Department and KPI weights</h3>{draft.departments.map(department => <fieldset key={department.key} className="space-y-4 rounded-xl border p-4"><legend className="px-2"><span className="flex items-center gap-2 text-lg font-semibold"><DepartmentIcon departmentKey={department.key} />{displayLabel(department.label, department.key)}</span></legend><div className="max-w-xs space-y-2"><Label htmlFor={`department-${department.key}`}>Department weight</Label><Input id={`department-${department.key}`} type="number" min="0" step="0.01" value={department.weight} onChange={event => updateDepartment(department.key, { weight: Number(event.target.value) })} /></div><div className="grid gap-3 lg:grid-cols-2">{department.kpis.map(kpi => <KpiSettingEditor key={kpi.key} department={department} kpi={kpi} onChange={update => updateKpi(department.key, kpi.key, update)} />)}</div></fieldset>)}</div>
             {saved && <p role="status" className="rounded border p-3 text-sm">Version saved successfully.</p>}
-            <div className="flex flex-wrap gap-2"><Button disabled={busy} type="submit">{busy ? "Saving…" : "Save new version"}</Button><Button type="button" variant="outline" disabled={busy} onClick={() => setResetOpen(true)}>Reset to default settings</Button></div>
+            <div className="flex flex-wrap gap-2"><Button disabled={busy || draftMatchesSavedVersion} type="submit">{busy ? "Saving…" : "Save new version"}</Button><Button type="button" variant="outline" disabled={busy || resetDisabled} onClick={() => setResetOpen(true)}>Reset to default settings</Button></div>
           </form></CardContent>
         </Card>}
 
