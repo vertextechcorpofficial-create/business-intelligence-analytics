@@ -11,7 +11,6 @@ import {
   ChevronUp,
   CheckCircle2,
   CircleAlert,
-  AlertTriangle,
   Boxes,
   ClipboardCheck,
   ExternalLink,
@@ -20,6 +19,7 @@ import {
   Settings2,
   ShoppingCart,
   Truck,
+  ThumbsUp,
   UserCog,
   Warehouse,
   XCircle,
@@ -31,15 +31,6 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Separator } from "@/components/ui/separator";
 import { useSupplyChainKpi } from "./hooks/useSupplyChainKpi";
 import type { SupplyChainDepartment, SupplyChainKpi } from "./types";
-
-const departmentStyles: Record<string, { accent: string; badge: string; title: string }> = {
-  procurement: { accent: "bg-amber-500", badge: "bg-amber-500/10 text-amber-700 dark:text-amber-300", title: "text-amber-600 dark:text-amber-400" },
-  logistics: { accent: "bg-blue-500", badge: "bg-blue-500/10 text-blue-700 dark:text-blue-300", title: "text-blue-600 dark:text-blue-400" },
-  inbound: { accent: "bg-cyan-500", badge: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", title: "text-cyan-600 dark:text-cyan-400" },
-  outbound: { accent: "bg-cyan-500", badge: "bg-cyan-500/10 text-cyan-700 dark:text-cyan-300", title: "text-cyan-600 dark:text-cyan-400" },
-  scco: { accent: "bg-indigo-500", badge: "bg-indigo-500/10 text-indigo-700 dark:text-indigo-300", title: "text-indigo-600 dark:text-indigo-400" },
-  sca: { accent: "bg-slate-500", badge: "bg-slate-500/10 text-slate-700 dark:text-slate-300", title: "text-slate-600 dark:text-slate-400" },
-};
 
 const reasonLabels: Record<string, string> = {
   NOT_BUILT: "Not available yet",
@@ -56,14 +47,6 @@ const departmentLabels: Record<string, string> = {
   sca: "Supply Chain Admin (SCA)",
   scco: "Coordination Officer (SCCO)",
 };
-
-function styleForDepartment(key: string) {
-  return departmentStyles[key.toLowerCase()] || {
-    accent: "bg-primary",
-    badge: "bg-primary/10 text-primary",
-    title: "text-primary",
-  };
-}
 
 function formatValue(value: number | null, unit: string, empty = "--") {
   if (value === null || value === undefined) return empty;
@@ -100,7 +83,7 @@ function ScoreStatusIcon({ score, className = "h-4 w-4" }: { score: number | nul
   const tone = progressTone(score);
   if (tone.label === "No score") return null;
   if (tone.label === "Good") return <CheckCircle2 className={`${className} ${tone.text}`} aria-label="Good" />;
-  if (tone.label === "Okay") return <AlertTriangle className={`${className} ${tone.text}`} aria-label="Okay" />;
+  if (tone.label === "Okay") return <ThumbsUp className={`${className} ${tone.text}`} aria-label="Okay" />;
   if (tone.label === "Warning") return <CircleAlert className={`${className} ${tone.text}`} aria-label="Warning" />;
   return <XCircle className={`${className} ${tone.text}`} aria-label="Bad" />;
 }
@@ -200,12 +183,10 @@ function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: 
 }
 
 function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDepartment; onDrilldown: (kpi: SupplyChainKpi) => void }) {
-  const style = styleForDepartment(department.key);
   const statusTone = progressTone(department.score);
   const departmentReason = department.reason ? reasonLabels[department.reason] || department.reason : undefined;
   return (
     <Card className="h-full overflow-hidden rounded-lg">
-      <div className={`h-1.5 ${style.accent}`} />
       <CardHeader className="px-4 pb-3 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -394,7 +375,7 @@ export function SupplyChainKpiModule() {
         <>
            <div className="space-y-3 border-y py-3">
            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-sm">
-             <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span><span className="text-2xl font-bold tabular-nums">{summary.overallScore === null ? "--" : `${summary.overallScore.toFixed(2)}%`}</span><span className="text-xs text-muted-foreground">target {summary.overallTargetPercent.toFixed(2)}%</span></div>
+             <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span></div>
              <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
            </div>
             <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
