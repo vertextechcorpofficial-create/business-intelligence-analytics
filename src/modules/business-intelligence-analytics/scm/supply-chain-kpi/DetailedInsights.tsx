@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { SupplyChainKpi, SupplyChainSummary } from "./types";
 import { fetchAllSupplyChainDrilldown } from "./api";
-import { analyzeKpiParameters } from "./parameter-analysis";
+import { analyzeKpiParameters, generateParameterNarratives } from "./parameter-analysis";
 import type { ParameterDataset } from "./parameter-data";
 
 type FindingCategory = "drivers" | "operations" | "parameters" | "data";
@@ -25,15 +25,11 @@ interface DetailedFinding {
 
 function buildParameterFindings(kpi: SupplyChainKpi, dataset: ParameterDataset, department: string): DetailedFinding[] {
   const analysis = analyzeKpiParameters(kpi, dataset);
-  return analysis.dimensions.map(dimension => ({
-    category: "parameters", title: `${kpi.label} by ${dimension.label.toLowerCase()}`,
-    detail: dimension.best && dimension.worst
-      ? `${department}: ${dimension.best.label} has the best measured result; ${dimension.worst.label} needs the most attention.`
-      : `${department}: ${dimension.groups.length} measured groups. Open the KPI for the full breakdown and comparison limits.`,
-    evidence: analysis.notes.join(" ") || `${analysis.records} source records reviewed. ${analysis.measure}.`,
-    recommendation: "Open this KPI's records to compare each parameter, including sample sizes and measured values.",
-    kpi, severity: "informational",
-  }));
+  const narratives = generateParameterNarratives(kpi, analysis);
+  return [
+    { category: "parameters", title: `${kpi.label} performance`, detail: `${department}: ${narratives.performance}`, evidence: `${analysis.records} source records reviewed. ${analysis.notes.join(" ")}`, recommendation: narratives.action, kpi, severity: "informational" as const },
+    ...narratives.findings.slice(0, 3).map((finding, index) => ({ category: "parameters" as const, title: `${kpi.label} finding ${index + 1}`, detail: `${department}: ${finding}`, evidence: analysis.notes.join(" "), recommendation: narratives.action, kpi, severity: "informational" as const })),
+  ];
 }
 
 function kpiAttainment(kpi: SupplyChainKpi) {

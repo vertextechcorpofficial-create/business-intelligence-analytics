@@ -265,7 +265,7 @@ function DrilldownDialog({
               </div>
               <ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} />
             </div>
-            {parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} />}
+            {parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} kpi={kpi} />}
           </div>
           <ParameterAnalysisNotice {...parameterState} />
           {(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <div>

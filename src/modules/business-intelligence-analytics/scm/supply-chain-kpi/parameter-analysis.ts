@@ -276,3 +276,48 @@ export function analyzeKpiParameters(kpi: SupplyChainKpi, dataset: ParameterData
   if (result.dimensions.some(item => item.label === "Assigned driver" || item.label === "Assigned pickers")) notes.push("Assignments show association only. They do not establish that a person caused the result; picker lists are evaluated as assigned teams.");
   return result;
 }
+
+export interface ParameterNarratives {
+  performance: string;
+  findings: string[];
+  action: string;
+}
+
+function narrativeValue(value: number | null, unit: string) {
+  if (value === null) return "unavailable";
+  if (unit === "PERCENT") return `${value.toFixed(2)}%`;
+  if (unit === "DAYS") return `${value.toFixed(1)} days`;
+  if (unit === "PESOS" || unit === "PESOS_PER_CASE") return new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 }).format(value);
+  return value.toFixed(2);
+}
+
+export function generateParameterNarratives(kpi: SupplyChainKpi, analysis: ParameterAnalysis): ParameterNarratives {
+  const actual = kpi.value;
+  const target = kpi.target;
+  let performance = `${kpi.label} could not be evaluated for this period because the source returned no usable measurement.`;
+  if (actual !== null && target !== null) {
+    const unit = kpi.unit || "PERCENT";
+    if (kpi.direction === "AT_MOST") {
+      const gap = actual - target;
+      performance = gap > 0
+        ? `${kpi.label} reached ${narrativeValue(actual, unit)}, exceeding its lower-is-better target of ${narrativeValue(target, unit)} by ${narrativeValue(gap, unit)}.`
+        : `${kpi.label} reached ${narrativeValue(actual, unit)}, within its lower-is-better target of ${narrativeValue(target, unit)}.`;
+    } else {
+      const gap = target - actual;
+      performance = gap > 0
+        ? `${kpi.label} reached ${narrativeValue(actual, unit)}, falling ${narrativeValue(gap, unit)} below its ${narrativeValue(target, unit)} target.`
+        : `${kpi.label} reached ${narrativeValue(actual, unit)}, meeting or exceeding its ${narrativeValue(target, unit)} target.`;
+    }
+  }
+  const findings = analysis.dimensions.flatMap(dimension => {
+    const messages: string[] = [];
+    if (dimension.best) messages.push(`${dimension.best.label} recorded the ${dimension.lower ? "lowest" : "highest"} ${dimension.label.toLowerCase()} result at ${narrativeValue(dimension.best.value, dimension.unit)} across ${dimension.best.records} records${dimension.best.records < 5 ? "; the small sample limits comparison reliability" : ""}.`);
+    if (dimension.worst && dimension.worst.key !== dimension.best?.key) messages.push(`${dimension.worst.label} needs the most attention, with ${narrativeValue(dimension.worst.value, dimension.unit)} across ${dimension.worst.records} records${dimension.worst.records < 5 ? "; the small sample limits comparison reliability" : ""}.`);
+    return messages;
+  }).slice(0, 5);
+  const worst = analysis.dimensions.find(dimension => dimension.worst)?.worst;
+  const action = worst
+    ? `Review ${worst.label}'s ${kpi.label.toLowerCase()} records, including dates, statuses, and recorded reasons where available.`
+    : analysis.notes[0] || `Review the ${kpi.label.toLowerCase()} source records and confirm that the required measurement fields are available.`;
+  return { performance, findings, action };
+}
