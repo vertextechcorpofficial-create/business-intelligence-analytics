@@ -236,7 +236,6 @@ function DrilldownDialog({
 }) {
   const [showTrend, setShowTrend] = useState(false);
   const parameterState = useKpiParameterAnalysis(kpi, from, to, open);
-  const hasParameterInsights = Boolean(parameterState.analysis?.dimensions.length);
   const rows = extractDrilldownRows(data);
   const visibleRows = rows.filter(row => {
     const isScoringSection = "pointsPossible" in row || "scorePercent" in row;
@@ -258,7 +257,7 @@ function DrilldownDialog({
           </DialogDescription>
         </DialogHeader>
         {kpi && <>
-          <div className={`grid items-start gap-4 ${hasParameterInsights ? "lg:grid-cols-2" : "grid-cols-1"}`}>
+          <div className="grid grid-cols-1 items-start gap-4">
             <div className="min-w-0 rounded-lg border bg-muted/20 p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div>
@@ -266,7 +265,7 @@ function DrilldownDialog({
               </div>
               <ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} />
             </div>
-            {hasParameterInsights && parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} />}
+            {parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} />}
           </div>
           <ParameterAnalysisNotice {...parameterState} />
           {(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <div>
