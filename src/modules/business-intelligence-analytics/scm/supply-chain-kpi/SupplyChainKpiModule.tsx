@@ -30,6 +30,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useSupplyChainKpi } from "./hooks/useSupplyChainKpi";
+import { PerformanceInsights } from "./PerformanceInsights";
+import { DetailedInsights } from "./DetailedInsights";
 import type { SupplyChainDepartment, SupplyChainKpi } from "./types";
 
 const reasonLabels: Record<string, string> = {
@@ -205,6 +207,32 @@ function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDe
   );
 }
 
+function DrilldownParameterInsights({ kpi, rows }: { kpi: SupplyChainKpi; rows: Record<string, unknown>[] }) {
+  const parameterNames = /supplier|purchase-order|procurement/.test(kpi.key) ? ["supplierName", "supplier", "supplierId"] : /dispatch/.test(kpi.key) ? ["driver", "driverName", "vehiclePlate", "vehicle", "plate"] : /delivery/.test(kpi.key) ? ["customer", "customerName", "route", "routeName"] : /fleet/.test(kpi.key) ? ["vehicle", "vehiclePlate", "plate"] : /reconciliation|recording|documentation/.test(kpi.key) ? ["customer", "customerName", "invoiceNo"] : [];
+  const groups = new Map<string, { total: number; failed: number }>();
+  rows.forEach(row => {
+    const key = Object.keys(row).find(candidate => parameterNames.some(name => candidate.toLowerCase() === name.toLowerCase()));
+    const group = key && row[key] !== null && row[key] !== undefined ? String(row[key]) : null;
+    if (!group) return;
+    const booleanKeys = /accuracy/.test(kpi.key) ? ["exact", "correct", "accurate"] : /delivery|dispatch/.test(kpi.key) ? ["onTime", "fulfilled", "received"] : /reconciliation/.test(kpi.key) ? ["cleared"] : /recording/.test(kpi.key) ? ["recorded"] : /documentation/.test(kpi.key) ? ["received"] : [];
+    const booleanKey = Object.keys(row).find(candidate => booleanKeys.some(name => candidate.toLowerCase() === name.toLowerCase()));
+    const daysLate = Object.keys(row).find(candidate => candidate.toLowerCase() === "dayslate");
+    const booleanValue = booleanKey ? row[booleanKey] : undefined;
+    const normalizedBoolean = typeof booleanValue === "boolean" ? booleanValue : typeof booleanValue === "number" ? booleanValue !== 0 : typeof booleanValue === "string" && /^(true|false|yes|no|1|0)$/i.test(booleanValue) ? /^(true|yes|1)$/i.test(booleanValue) : null;
+    const lateValue = daysLate ? Number(row[daysLate]) : Number.NaN;
+    const passed = normalizedBoolean !== null ? normalizedBoolean : Number.isFinite(lateValue) ? lateValue <= 0 : null;
+    if (passed === null) return;
+    const current = groups.get(group) || { total: 0, failed: 0 };
+    current.total += 1;
+    if (!passed) current.failed += 1;
+    groups.set(group, current);
+  });
+  const totalFailures = [...groups.values()].reduce((sum, group) => sum + group.failed, 0);
+  const findings = [...groups.entries()].filter(([, group]) => group.total >= 2 && group.failed > 0).sort(([, a], [, b]) => b.failed - a.failed).slice(0, 5);
+  if (!findings.length) return null;
+  return <Card className="border-primary/20 bg-primary/[0.02]"><CardHeader className="pb-3"><CardTitle className="text-base">Parameter insights</CardTitle><CardDescription>Grouped from the currently loaded drill-down records. These are associations, not proof of causation.</CardDescription></CardHeader><CardContent className="divide-y p-0">{findings.map(([group, values]) => <div key={group} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"><div className="min-w-0"><p className="truncate font-semibold">{group}</p><p className="mt-1 text-sm text-muted-foreground">{values.failed} of {values.total} records unsuccessful · {(values.failed / values.total * 100).toFixed(1)}% failure rate</p></div><div className="flex shrink-0 items-center gap-4"><span className="text-xs text-muted-foreground">{totalFailures ? `${(values.failed / totalFailures * 100).toFixed(1)}% of misses` : ""}</span><Badge variant="outline">{values.failed} misses</Badge></div></div>)}</CardContent></Card>;
+}
+
 function DrilldownDialog({
   kpi,
   open,
@@ -252,6 +280,7 @@ function DrilldownDialog({
     if (!isScoringSection) return true;
     return row.scorePercent !== null && row.scorePercent !== undefined && Number(row.pointsPossible) > 0;
   });
+  const hasParameterInsights = visibleRows.some(row => Object.keys(row).some(key => /supplier|customer|driver|vehicle|plate|route|invoice/i.test(key)));
   const columns = Array.from(new Set(visibleRows.flatMap(row => Object.keys(row))));
   const total = typeof data?.total === "number" ? data.total : 0;
   const currentPage = typeof data?.page === "number" ? data.page : page;
@@ -259,14 +288,14 @@ function DrilldownDialog({
   const totalPages = Math.max(1, Math.ceil(total / currentPageSize));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[85vh] w-[96vw] max-w-7xl flex-col overflow-y-auto p-4 sm:p-6">
+      <DialogContent className="flex h-[85vh] !w-[calc(100vw-2rem)] !max-w-[1600px] flex-col overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{kpi?.label || "KPI details"}</DialogTitle>
           <DialogDescription>
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
-        {kpi && <><div className="rounded-lg border bg-muted/20 p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div>{(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <><Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>{showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}</>}</>}
+        {kpi && <div className="grid items-start gap-4 lg:grid-cols-2"><div className={`${hasParameterInsights ? "" : "lg:col-span-2"} rounded-lg border bg-muted/20 p-4`}><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div><DrilldownParameterInsights kpi={kpi} rows={visibleRows} />{(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <div className="lg:col-span-2"><Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>{showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}</div>}</div>}
         <div className="h-[min(40vh,360px)] min-h-[240px] flex-none overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
@@ -382,9 +411,11 @@ export function SupplyChainKpiModule() {
              <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span></div>
              <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
            </div>
-            <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
+           <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
            </div>
-          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+           <PerformanceInsights summary={summary} />
+           <DetailedInsights summary={summary} onViewKpi={handleDrilldown} />
+           <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
             {summary.departments.map(department => <DepartmentCard key={department.key} department={department} onDrilldown={handleDrilldown} />)}
           </div>
           <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground"><p>* KPI detail opens the source transactions for the selected period. Scores exclude KPIs without a usable score and re-weight the remaining data.</p><Separator /><p className="font-medium uppercase tracking-[0.18em]">Strategic planning 2027 <span className="px-1.5">/</span> Systemize. Control. Optimize. Scale.</p></div>
