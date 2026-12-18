@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sessionFetch } from "@/modules/business-intelligence-analytics/warehouse-kpi/api";
+import { collectParameterPages, drilldownParams } from "./parameter-data";
 import type {
   SupplyChainDrilldownResponse,
   SupplyChainSettings,
@@ -94,36 +95,16 @@ export async function fetchSupplyChainDrilldown(
     "/supply-chain-kpi/scco/documentation-completeness",
     "/supply-chain-kpi/scco/dispatch-documentation",
   );
-  const isWarehouseRoute = path.startsWith("/api/bia/warehouse-kpi/");
-  const params = new URLSearchParams({ from, to, page: String(page), pageSize: String(pageSize) });
-  if (!isWarehouseRoute) {
-    params.set("outcome", outcome);
-  }
+  const params = drilldownParams(path, from, to, outcome, page, pageSize);
   return requestJson<SupplyChainDrilldownResponse>(`${path}?${params}`, signal);
 }
 
-function extractDrilldownRows(value: unknown, depth = 0): Record<string, unknown>[] {
-  if (depth > 4 || value === null || value === undefined) return [];
-  if (Array.isArray(value)) return value.filter(item => item && typeof item === "object") as Record<string, unknown>[];
-  if (typeof value !== "object") return [];
-  const record = value as Record<string, unknown>;
-  const keys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines", "records", "results", "content"];
-  for (const key of keys) {
-    const rows = extractDrilldownRows(record[key], depth + 1);
-    if (rows.length) return rows;
-  }
-  return [];
-}
-
 export async function fetchAllSupplyChainDrilldown(drillDown: string, from: string, to: string, signal?: AbortSignal) {
-  const first = await fetchSupplyChainDrilldown(drillDown, from, to, "all", 1, 100, signal);
-  const rows = extractDrilldownRows(first);
-  const total = typeof first.total === "number" ? first.total : rows.length;
-  const pageSize = typeof first.pageSize === "number" ? first.pageSize : 100;
-  const totalPages = Math.min(100, Math.max(1, Math.ceil(total / pageSize)));
-  if (totalPages === 1) return { rows, total };
-  const pages = await Promise.all(Array.from({ length: totalPages - 1 }, (_, index) => fetchSupplyChainDrilldown(drillDown, from, to, "all", index + 2, pageSize, signal)));
-  return { rows: rows.concat(...pages.map(extractDrilldownRows)), total };
+  return collectParameterPages(
+    (page, pageSize) => fetchSupplyChainDrilldown(drillDown, from, to, "all", page, pageSize, signal),
+    drillDown.includes("damage-loss") || drillDown.includes("procurement-cost-savings") ? "source" : "all",
+    { from, to },
+  );
 }
 
 export async function fetchSupplyChainSettings(signal?: AbortSignal) {

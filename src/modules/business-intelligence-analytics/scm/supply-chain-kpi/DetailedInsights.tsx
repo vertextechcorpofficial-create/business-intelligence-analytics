@@ -8,6 +8,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { SupplyChainKpi, SupplyChainSummary } from "./types";
 import { fetchAllSupplyChainDrilldown } from "./api";
+import { analyzeKpiParameters } from "./parameter-analysis";
+import type { ParameterDataset } from "./parameter-data";
 
 type FindingCategory = "drivers" | "operations" | "parameters" | "data";
 
@@ -21,46 +23,17 @@ interface DetailedFinding {
   severity: "positive" | "warning" | "critical" | "informational";
 }
 
-function fieldValue(row: Record<string, unknown>, names: string[]) {
-  const key = Object.keys(row).find(candidate => names.some(name => candidate.toLowerCase() === name.toLowerCase()));
-  return key ? row[key] : undefined;
-}
-
-function parameterGroup(kpi: SupplyChainKpi, row: Record<string, unknown>) {
-  const names = /supplier|purchase-order|procurement/.test(kpi.key) ? ["supplierName", "supplier", "supplierId"] : /dispatch/.test(kpi.key) ? ["driver", "driverName", "vehiclePlate", "vehicle", "plate"] : /delivery/.test(kpi.key) ? ["customer", "customerName", "route", "routeName"] : /fleet/.test(kpi.key) ? ["vehicle", "vehiclePlate", "plate"] : /reconciliation|recording|documentation/.test(kpi.key) ? ["customer", "customerName", "invoiceNo"] : [];
-  const value = names.length ? names.map(name => fieldValue(row, [name])).find(item => item !== null && item !== undefined && String(item).trim()) : undefined;
-  return value === undefined ? null : String(value);
-}
-
-function rowPassed(kpi: SupplyChainKpi, row: Record<string, unknown>): boolean | null {
-  const booleanKeys = /accuracy/.test(kpi.key) ? ["exact", "correct", "accurate"] : /delivery|dispatch/.test(kpi.key) ? ["onTime", "fulfilled", "received"] : /reconciliation/.test(kpi.key) ? ["cleared"] : /recording/.test(kpi.key) ? ["recorded"] : /documentation/.test(kpi.key) ? ["received"] : [];
-  const booleanValue = booleanKeys.map(key => fieldValue(row, [key])).find(value => typeof value === "boolean");
-  if (typeof booleanValue === "boolean") return booleanValue;
-  const daysLate = fieldValue(row, ["daysLate"]);
-  if (typeof daysLate === "number") return daysLate <= 0;
-  const difference = fieldValue(row, ["difference"]);
-  if (typeof difference === "number") return difference === 0;
-  return null;
-}
-
-function buildParameterFindings(kpi: SupplyChainKpi, rows: Record<string, unknown>[], department: string): DetailedFinding[] {
-  const groups = new Map<string, { total: number; failed: number }>();
-  rows.forEach(row => {
-    const group = parameterGroup(kpi, row);
-    const passed = rowPassed(kpi, row);
-    if (!group || passed === null) return;
-    const current = groups.get(group) || { total: 0, failed: 0 };
-    current.total += 1;
-    if (!passed) current.failed += 1;
-    groups.set(group, current);
-  });
-  const totalFailures = [...groups.values()].reduce((sum, group) => sum + group.failed, 0);
-  const grouped = [...groups.entries()].filter(([, group]) => group.total >= 2 && group.failed > 0).sort(([, a], [, b]) => b.failed - a.failed).slice(0, 5);
-  if (!grouped.length) return [];
-  const details = grouped.map(([group, values]) => `${group}: ${values.failed}/${values.total} unsuccessful (${(values.failed / values.total * 100).toFixed(1)}%)`);
-  const evidence = grouped.map(([group, values]) => `${group} represents ${(totalFailures ? values.failed / totalFailures * 100 : 0).toFixed(1)}% of grouped failures`).join(" · ");
-  const highestShare = totalFailures ? grouped[0][1].failed / totalFailures * 100 : 0;
-  return [{ category: "parameters", title: `${kpiName(kpi)} parameter analysis`, detail: `${department}: ${details.join(" · ")}.`, evidence, recommendation: `Review these ${kpiName(kpi).toLowerCase()} groups by date, status, and recorded reason.`, kpi, severity: highestShare >= 30 ? "critical" : "warning" }];
+function buildParameterFindings(kpi: SupplyChainKpi, dataset: ParameterDataset, department: string): DetailedFinding[] {
+  const analysis = analyzeKpiParameters(kpi, dataset);
+  return analysis.dimensions.map(dimension => ({
+    category: "parameters", title: `${kpi.label} by ${dimension.label.toLowerCase()}`,
+    detail: dimension.best && dimension.worst
+      ? `${department}: ${dimension.best.label} has the best measured result; ${dimension.worst.label} needs the most attention.`
+      : `${department}: ${dimension.groups.length} measured groups. Open the KPI for the full breakdown and comparison limits.`,
+    evidence: analysis.notes.join(" ") || `${analysis.records} source records reviewed. ${analysis.measure}.`,
+    recommendation: "Open this KPI's records to compare each parameter, including sample sizes and measured values.",
+    kpi, severity: "informational",
+  }));
 }
 
 function kpiAttainment(kpi: SupplyChainKpi) {
@@ -142,7 +115,7 @@ export function DetailedInsights({ summary, onViewKpi }: { summary: SupplyChainS
     const results = await Promise.all(supported.map(async item => {
       try {
         const response = await fetchAllSupplyChainDrilldown(item.kpi.drillDown!, summary.from, summary.to);
-        return buildParameterFindings(item.kpi, response.rows, item.department);
+        return buildParameterFindings(item.kpi, response, item.department);
       } catch {
         return [];
       }
