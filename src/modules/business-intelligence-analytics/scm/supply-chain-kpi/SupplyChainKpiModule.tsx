@@ -30,7 +30,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useSupplyChainKpi } from "./hooks/useSupplyChainKpi";
-import { PerformanceInsights } from "./PerformanceInsights";
 import { DetailedInsights } from "./DetailedInsights";
 import { extractDrilldownRows } from "./parameter-data";
 import { KpiParameterInsights, ParameterAnalysisNotice, useKpiParameterAnalysis } from "./KpiParameterInsights";
@@ -391,8 +390,7 @@ export function SupplyChainKpiModule() {
            </div>
            <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
            </div>
-           <PerformanceInsights summary={summary} />
-           <DetailedInsights summary={summary} onViewKpi={handleDrilldown} />
+            <DetailedInsights summary={summary} onViewKpi={handleDrilldown} />
            <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
             {summary.departments.map(department => <DepartmentCard key={department.key} department={department} onDrilldown={handleDrilldown} />)}
           </div>
