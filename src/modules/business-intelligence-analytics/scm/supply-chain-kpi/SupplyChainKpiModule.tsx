@@ -2,13 +2,10 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
-  ChevronDown,
-  ChevronUp,
   CheckCircle2,
   CircleAlert,
   Boxes,
@@ -111,50 +108,6 @@ function ScoreProgress({ score, target, targetUnit = "PERCENT", actualValue, dir
   </div>;
 }
 
-function trendDateKey(items: Record<string, unknown>[]) {
-  const keys = ["date", "day", "week", "period", "label"];
-  return Object.keys(items[0] || {}).find(key => /date|day|week|period|time/i.test(key) && items.some(item => typeof item[key] === "string")) || keys.find(key => items.some(item => typeof item[key] === "string"));
-}
-
-function TrendPreview({ data, kpi, rows }: { data?: Record<string, unknown>; kpi: SupplyChainKpi; rows: Record<string, unknown>[] }) {
-  const points = Array.isArray(data?.days)
-    ? data.days
-    : Array.isArray(data?.weeks)
-      ? data.weeks
-      : [];
-  const records = points.filter(point => point && typeof point === "object") as Record<string, unknown>[];
-  const dateKey = trendDateKey(records);
-  let chartData: Record<string, unknown>[] = records.map(record => ({ ...record, target: kpi.target, label: dateKey ? String(record[dateKey]) : "" }));
-  let seriesKeys = ["dayPercent", "cumulativePercent", "scorePercent", "percent", "score", "value"].filter(key => records.some(record => typeof record[key] === "number"));
-  let derived = false;
-
-  if (!chartData.length && rows.length) {
-    const rowDateKey = trendDateKey(rows);
-    if (rowDateKey) {
-      const metricKey = Object.keys(rows[0]).find(key => /percent|percentage|score|accuracy|rate|compliance|ontime|complete|available|actual|value|points|earned/i.test(key) && !/id|code|number/i.test(key) && rows.some(row => typeof row[key] === "number"));
-      const grouped = new Map<string, { count: number; total: number }>();
-      rows.forEach(row => {
-        const raw = row[rowDateKey];
-        if (typeof raw !== "string") return;
-        const parsed = new Date(raw);
-        if (Number.isNaN(parsed.getTime())) return;
-        const label = parsed.toISOString().slice(0, 10);
-        const current = grouped.get(label) || { count: 0, total: 0 };
-        current.count += 1;
-        if (metricKey && typeof row[metricKey] === "number") current.total += row[metricKey] as number;
-        grouped.set(label, current);
-      });
-      chartData = [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([label, values]) => ({ label, [metricKey || "records"]: metricKey ? values.total / values.count : values.count, target: metricKey ? kpi.target : null }));
-      seriesKeys = chartData.length ? [metricKey || "records"] : [];
-      derived = true;
-    }
-  }
-
-  if (!chartData.length || !seriesKeys.length) return null;
-  const chartMetricName = seriesKeys[0] === "records" ? "Records" : seriesKeys[0]?.replace(/([a-z])([A-Z])/g, "$1 $2");
-  return <div className="space-y-2 rounded-lg border bg-muted/20 p-4"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{derived && seriesKeys[0] !== "records" ? `${chartMetricName} over time` : derived ? "Records over time" : "Trend preview"}</p><p className="text-sm text-muted-foreground">{derived ? "Derived from dated drill-down rows for the selected period." : "Time-series data returned by the KPI source."}</p></div><div className="h-56 w-full"><ResponsiveContainer width="100%" height="100%"><LineChart data={chartData} margin={{ top: 8, right: 12, bottom: 4, left: 0 }}><CartesianGrid strokeDasharray="3 3" className="stroke-border" vertical={false} /><XAxis dataKey="label" tick={{ fontSize: 11 }} minTickGap={24} /><YAxis domain={kpi.unit === "PERCENT" || !derived ? [0, 100] : [0, "auto"]} unit={kpi.unit === "PERCENT" || !derived ? "%" : ""} tick={{ fontSize: 11 }} /><Tooltip /><Legend /><Line type="monotone" dataKey={seriesKeys[0]} name={chartMetricName} stroke="#2563eb" strokeWidth={2} dot={false} connectNulls={false} />{seriesKeys[1] && <Line type="monotone" dataKey={seriesKeys[1]} name={seriesKeys[1] === "cumulativePercent" ? "Cumulative %" : seriesKeys[1]} stroke="#16a34a" strokeWidth={2} dot={false} connectNulls={false} />}{(kpi.target !== null && (!derived || seriesKeys[0] !== "records")) && <Line type="monotone" dataKey="target" name="Target" stroke="#f97316" strokeDasharray="5 5" dot={false} />}</LineChart></ResponsiveContainer></div></div>;
-}
-
 function KpiRow({ kpi, onDrilldown }: { kpi: SupplyChainKpi; onDrilldown: (kpi: SupplyChainKpi) => void }) {
   const reason = kpi.reason ? reasonLabels[kpi.reason] || kpi.reason : undefined;
   return (
@@ -198,7 +151,6 @@ function DepartmentCard({ department, onDrilldown }: { department: SupplyChainDe
               {department.included ? `Weight covered ${department.weightCovered.toFixed(0)}%` : departmentReason || "Not included in score"}
             </CardDescription>
           </div>
-          <Badge className={statusTone.badge}>{department.score === null ? "No score" : `${department.score.toFixed(1)}%`}</Badge>
         </div>
         <div className="mt-3"><ScoreProgress score={department.score} compact /></div>
       </CardHeader>
@@ -234,7 +186,6 @@ function DrilldownDialog({
   from: string;
   to: string;
 }) {
-  const [showTrend, setShowTrend] = useState(false);
   const parameterState = useKpiParameterAnalysis(kpi, from, to, open);
   const rows = extractDrilldownRows(data);
   const visibleRows = rows.filter(row => {
@@ -268,17 +219,13 @@ function DrilldownDialog({
             {parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} kpi={kpi} />}
           </div>
           <ParameterAnalysisNotice {...parameterState} />
-          {(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <div>
-            <Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>
-            {showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}
-          </div>}
         </>}
         <div className="h-[min(40vh,360px)] min-h-[240px] flex-none overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
           {!loading && !error && visibleRows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No graded detail rows were returned.</div>}
           {!loading && !error && visibleRows.length > 0 && (
-            <table className={`${columns.length <= 5 ? "w-full min-w-full" : "w-max min-w-[1100px]"} text-left text-sm`}>
+            <table className="w-full min-w-[1100px] text-left text-sm">
               <thead className="sticky top-0 bg-muted/90 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>{columns.map(column => <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold">{column.replace(/([a-z])([A-Z])/g, "$1 $2")}</th>)}</tr>
               </thead>
