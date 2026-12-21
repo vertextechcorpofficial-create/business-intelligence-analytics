@@ -60,7 +60,7 @@ export function useSupplyChainKpi() {
     setDrilldownError(undefined);
     setDrilldownLoading(true);
     try {
-      setDrilldown(await fetchSupplyChainDrilldown(kpi.drillDown, from, to, "misses", page, drilldownPageSize));
+      setDrilldown(await fetchSupplyChainDrilldown(kpi.drillDown, from, to, "all", page, drilldownPageSize));
     } catch (reason) {
       setDrilldownError(reason instanceof Error ? reason.message : "Unable to load KPI details.");
     } finally {
