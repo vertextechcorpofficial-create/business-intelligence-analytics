@@ -30,6 +30,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
 import { useSupplyChainKpi } from "./hooks/useSupplyChainKpi";
+import { DetailedInsights } from "./DetailedInsights";
+import { extractDrilldownRows } from "./parameter-data";
+import { KpiParameterInsights, ParameterAnalysisNotice, useKpiParameterAnalysis } from "./KpiParameterInsights";
 import type { SupplyChainDepartment, SupplyChainKpi } from "./types";
 
 const reasonLabels: Record<string, string> = {
@@ -122,7 +125,7 @@ function TrendPreview({ data, kpi, rows }: { data?: Record<string, unknown>; kpi
   const records = points.filter(point => point && typeof point === "object") as Record<string, unknown>[];
   const dateKey = trendDateKey(records);
   let chartData: Record<string, unknown>[] = records.map(record => ({ ...record, target: kpi.target, label: dateKey ? String(record[dateKey]) : "" }));
-  let seriesKeys = ["dayPercent", "cumulativePercent", "percent", "score", "value"].filter(key => records.some(record => typeof record[key] === "number"));
+  let seriesKeys = ["dayPercent", "cumulativePercent", "scorePercent", "percent", "score", "value"].filter(key => records.some(record => typeof record[key] === "number"));
   let derived = false;
 
   if (!chartData.length && rows.length) {
@@ -216,6 +219,8 @@ function DrilldownDialog({
   page,
   pageSize,
   onPageChange,
+  from,
+  to,
 }: {
   kpi?: SupplyChainKpi;
   open: boolean;
@@ -226,54 +231,59 @@ function DrilldownDialog({
   page: number;
   pageSize: number;
   onPageChange: (page: number) => void;
+  from: string;
+  to: string;
 }) {
   const [showTrend, setShowTrend] = useState(false);
-  const extractRows = (value: unknown, depth = 0): Record<string, unknown>[] => {
-    if (depth > 3 || value === null || value === undefined) return [];
-    if (Array.isArray(value)) {
-      return value.filter(item => item && typeof item === "object") as Record<string, unknown>[];
-    }
-    if (typeof value !== "object") return [];
-    const record = value as Record<string, unknown>;
-    const preferredKeys = ["items", "rows", "data", "purchaseOrders", "orders", "deliveries", "invoices", "vehicles", "plans", "trips", "lines", "counts", "consolidations", "checks", "badOrders", "records", "results", "content", "sections", "weeks"];
-    for (const key of preferredKeys) {
-      const result = extractRows(record[key], depth + 1);
-      if (result.length) return result;
-    }
-    for (const [key, nested] of Object.entries(record)) {
-      if (["filters", "errors", "total", "page", "pageSize"].includes(key)) continue;
-      const result = extractRows(nested, depth + 1);
-      if (result.length) return result;
-    }
-    return [];
-  };
-  const rows = extractRows(data);
-  const columns = Array.from(new Set(rows.flatMap(row => Object.keys(row))));
+  const parameterState = useKpiParameterAnalysis(kpi, from, to, open);
+  const rows = extractDrilldownRows(data);
+  const visibleRows = rows.filter(row => {
+    const isScoringSection = "pointsPossible" in row || "scorePercent" in row;
+    if (!isScoringSection) return true;
+    return row.scorePercent !== null && row.scorePercent !== undefined && Number(row.pointsPossible) > 0;
+  });
+  const columns = Array.from(new Set(visibleRows.flatMap(row => Object.keys(row))));
   const total = typeof data?.total === "number" ? data.total : 0;
   const currentPage = typeof data?.page === "number" ? data.page : page;
   const currentPageSize = typeof data?.pageSize === "number" ? data.pageSize : pageSize;
   const totalPages = Math.max(1, Math.ceil(total / currentPageSize));
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[85vh] w-[96vw] max-w-7xl flex-col overflow-y-auto p-4 sm:p-6">
+      <DialogContent className="flex h-[85vh] !w-[calc(100vw-2rem)] !max-w-[1600px] flex-col overflow-y-auto p-4 sm:p-6">
         <DialogHeader>
           <DialogTitle>{kpi?.label || "KPI details"}</DialogTitle>
           <DialogDescription>
             {kpi?.reason ? reasonLabels[kpi.reason] || kpi.reason : "Rows behind this KPI for the selected period."}
           </DialogDescription>
         </DialogHeader>
-        {kpi && <><div className="rounded-lg border bg-muted/20 p-4"><div className="mb-3 flex items-center justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div><div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div></div><ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} /></div>{(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <><Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>{showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}</>}</>}
+        {kpi && <>
+          <div className="grid grid-cols-1 items-start gap-4">
+            <div className="min-w-0 rounded-lg border bg-muted/20 p-4">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div><p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">KPI progress</p><p className="mt-1 text-lg font-bold tabular-nums">{formatValue(kpi.value, kpi.unit)}</p></div>
+                <div className="text-right text-xs text-muted-foreground">Target<br /><span className="font-semibold text-foreground">{formatValue(kpi.target, kpi.unit)}</span></div>
+              </div>
+              <ScoreProgress score={kpi.score} target={kpi.target} targetUnit={kpi.unit} actualValue={kpi.value} direction={kpi.direction} />
+            </div>
+            {parameterState.analysis && <KpiParameterInsights analysis={parameterState.analysis} kpi={kpi} />}
+          </div>
+          <ParameterAnalysisNotice {...parameterState} />
+          {(Array.isArray(data?.days) || Array.isArray(data?.weeks) || Boolean(trendDateKey(rows))) && <div>
+            <Button variant="outline" className="w-full justify-center" onClick={() => setShowTrend(value => !value)}>{showTrend ? <ChevronUp className="mr-2 h-4 w-4" /> : <ChevronDown className="mr-2 h-4 w-4" />}{showTrend ? "Hide trend" : "Show trend"}</Button>
+            {showTrend && <TrendPreview data={data} kpi={kpi} rows={rows} />}
+          </div>}
+        </>}
         <div className="h-[min(40vh,360px)] min-h-[240px] flex-none overflow-auto rounded-md border">
           {loading && <div className="flex min-h-[180px] items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" /> Loading details...</div>}
           {!loading && error && <div className="flex min-h-[180px] items-center justify-center p-6 text-center text-sm text-destructive">{error}</div>}
-          {!loading && !error && rows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No detail rows were returned.</div>}
-          {!loading && !error && rows.length > 0 && (
-            <table className="w-max min-w-[1100px] text-left text-sm">
+          {!loading && !error && visibleRows.length === 0 && <div className="flex min-h-[180px] items-center justify-center p-6 text-sm text-muted-foreground">No graded detail rows were returned.</div>}
+          {!loading && !error && visibleRows.length > 0 && (
+            <table className={`${columns.length <= 5 ? "w-full min-w-full" : "w-max min-w-[1100px]"} text-left text-sm`}>
               <thead className="sticky top-0 bg-muted/90 text-xs uppercase tracking-wide text-muted-foreground">
                 <tr>{columns.map(column => <th key={column} className="whitespace-nowrap px-3 py-2 font-semibold">{column.replace(/([a-z])([A-Z])/g, "$1 $2")}</th>)}</tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => <tr key={index} className="border-t">{columns.map(column => <td key={column} className="whitespace-nowrap px-3 py-2">{displayCell(row[column])}</td>)}</tr>)}
+                {visibleRows.map((row, index) => <tr key={index} className="border-t">{columns.map(column => <td key={column} className="whitespace-nowrap px-3 py-2">{displayCell(row[column], column)}</td>)}</tr>)}
               </tbody>
             </table>
           )}
@@ -290,8 +300,8 @@ function DrilldownDialog({
   );
 }
 
-function displayCell(value: unknown): string {
-  if (value === null || value === undefined || value === "") return "--";
+function displayCell(value: unknown, key?: string): string {
+  if (value === null || value === undefined || value === "") return key && /score|percent/i.test(key) ? "Not graded" : "--";
   if (typeof value === "boolean") return value ? "Yes" : "No";
   if (typeof value === "object") return JSON.stringify(value);
   const text = String(value);
@@ -378,16 +388,17 @@ export function SupplyChainKpiModule() {
              <div className="flex items-baseline gap-3"><span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">OTIF (Supply Chain)</span></div>
              <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground"><span>{summary.meetsTarget === true ? "Overall target met" : summary.meetsTarget === false ? "Overall target not met" : "Insufficient scored data"}</span><span>Coverage {summary.weightCovered.toFixed(0)}% · {summary.departmentsIncluded} of {summary.departmentsTotal} departments</span><span className="flex items-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{summary.from} to {summary.to}</span></div>
            </div>
-            <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
+           <div className="w-full"><ScoreProgress score={summary.overallScore} target={summary.overallTargetPercent} /></div>
            </div>
-          <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
+            <DetailedInsights summary={summary} onViewKpi={handleDrilldown} />
+           <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
             {summary.departments.map(department => <DepartmentCard key={department.key} department={department} onDrilldown={handleDrilldown} />)}
           </div>
           <div className="space-y-2 border-t pt-3 text-xs text-muted-foreground"><p>* KPI detail opens the source transactions for the selected period. Scores exclude KPIs without a usable score and re-weight the remaining data.</p><Separator /><p className="font-medium uppercase tracking-[0.18em]">Strategic planning 2027 <span className="px-1.5">/</span> Systemize. Control. Optimize. Scale.</p></div>
         </>
       )}
 
-      <DrilldownDialog kpi={selectedKpi} open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setSelectedKpi(undefined); }} data={drilldown} loading={drilldownLoading} error={drilldownError} page={drilldownPage} pageSize={drilldownPageSize} onPageChange={changeDrilldownPage} />
+      <DrilldownDialog key={dialogOpen ? `${selectedKpi?.key}:${from}:${to}` : "closed"} kpi={selectedKpi} open={dialogOpen} onOpenChange={open => { setDialogOpen(open); if (!open) setSelectedKpi(undefined); }} data={drilldown} loading={drilldownLoading} error={drilldownError} page={drilldownPage} pageSize={drilldownPageSize} onPageChange={changeDrilldownPage} from={from} to={to} />
     </div>
   );
 }

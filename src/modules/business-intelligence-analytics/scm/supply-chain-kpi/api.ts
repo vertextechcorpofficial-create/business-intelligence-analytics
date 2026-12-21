@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { sessionFetch } from "@/modules/business-intelligence-analytics/warehouse-kpi/api";
+import { collectParameterPages, drilldownParams } from "./parameter-data";
 import type {
   SupplyChainDrilldownResponse,
   SupplyChainSettings,
@@ -94,12 +95,16 @@ export async function fetchSupplyChainDrilldown(
     "/supply-chain-kpi/scco/documentation-completeness",
     "/supply-chain-kpi/scco/dispatch-documentation",
   );
-  const isWarehouseRoute = path.startsWith("/api/bia/warehouse-kpi/");
-  const params = new URLSearchParams({ from, to, page: String(page), pageSize: String(pageSize) });
-  if (!isWarehouseRoute) {
-    params.set("outcome", outcome);
-  }
+  const params = drilldownParams(path, from, to, outcome, page, pageSize);
   return requestJson<SupplyChainDrilldownResponse>(`${path}?${params}`, signal);
+}
+
+export async function fetchAllSupplyChainDrilldown(drillDown: string, from: string, to: string, signal?: AbortSignal) {
+  return collectParameterPages(
+    (page, pageSize) => fetchSupplyChainDrilldown(drillDown, from, to, "all", page, pageSize, signal),
+    drillDown.includes("damage-loss") || drillDown.includes("procurement-cost-savings") ? "source" : "all",
+    { from, to },
+  );
 }
 
 export async function fetchSupplyChainSettings(signal?: AbortSignal) {
